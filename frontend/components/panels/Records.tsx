@@ -43,7 +43,7 @@ export function RecordsPanel() {
       <p className="btns"><a className="btn primary" href="/api/report.pdf" download>Download PDF</a><a className="btn" href="/api/report.html" target="_blank" rel="noreferrer">Open in browser</a></p>
       {error && <Notice tone="bad">{error}</Notice>}
       {log && <Section title="Audit log" aside={<Tag tone={log.intact ? "ok" : "bad"}>{log.intact ? "chain intact" : "chain broken"}</Tag>}>
-        <ul className="log">{log.entries.map((e) => <li key={e.seq}><time dateTime={e.at}>{e.at.slice(11, 19)}</time><span><strong>{e.actor}</strong> {words(e.action.replace(".", " "))}, {e.subject}</span></li>)}</ul>
+        <ul className="log">{log.entries.map((e) => <li key={e.seq}><time dateTime={e.at}>{new Date(e.at).toLocaleTimeString("en-GB")}</time><span><strong>{e.actor}</strong> {words(e.action.replace(".", " "))}, {e.subject}</span></li>)}</ul>
         <p className="hint">Times are UTC. Each entry includes the hash of the one before, so a changed entry shows up here.</p>
       </Section>}
       {can("users") && <Users />}

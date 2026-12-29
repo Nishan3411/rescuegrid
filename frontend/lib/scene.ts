@@ -269,7 +269,7 @@ export class MapScene {
   private line(pts: THREE.Vector3[], color: string, width: number, dashed = false): Line2 {
     const geo = new LineGeometry();
     geo.setPositions(pts.flatMap((p) => [p.x, p.y, p.z]));
-    const mat = new LineMaterial({ color, linewidth: width, dashed, dashSize: 40, gapSize: 28 });
+    const mat = new LineMaterial({ color, linewidth: width, dashed, dashSize: 40, gapSize: 28, transparent: true, depthWrite: false });
     mat.resolution.set(this.host.clientWidth, this.host.clientHeight);
     const l = new Line2(geo, mat);
     if (dashed) l.computeLineDistances();
@@ -291,7 +291,9 @@ export class MapScene {
     for (const l of lines) {
       if (l.pts.length < 2) continue;
       const v = l.pts.map(([x, y]) => this.at(x, y, 6));
-      this.routes.add(this.line(v, "#ffffff", (l.width ?? 4) + 3), this.line(v, l.color, l.width ?? 4, l.dashed));
+      const line = this.line(v, l.color, l.width ?? 4, l.dashed);
+      line.renderOrder = 5; // always above its white casing, which lies at the same depth
+      this.routes.add(this.line(v, "#ffffff", (l.width ?? 4) + 3), line);
     }
     this.invalidate();
   }
