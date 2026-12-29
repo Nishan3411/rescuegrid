@@ -138,7 +138,7 @@ def build_pois(elements):
         if not pts:
             continue
         xy = np.mean(local(pts), axis=0)
-        name = name or "Fire station"
+        name = (name or "Fire station").replace("Sation", "Station")  # typo in the source data
         if not inside(xy) or (name.lower(), kind) in seen:
             continue
         seen.add((name.lower(), kind))

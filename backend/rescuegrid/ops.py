@@ -38,9 +38,9 @@ DEMO_TEAMS = [
     # Bases are the two fire stations mapped in OpenStreetMap; crews are invented.
     ("boat-1", "Boat 1", "boat", 8, 2, "Fire station"),
     ("boat-2", "Boat 2", "boat", 6, 2, "Fire station"),
-    ("boat-3", "Boat 3", "boat", 8, 2, "Vadiwadi Fire Sation"),
+    ("boat-3", "Boat 3", "boat", 8, 2, "Vadiwadi Fire Station"),
     ("truck-1", "Truck 1", "vehicle", 14, 3, "Fire station"),
-    ("truck-2", "Truck 2", "vehicle", 14, 3, "Vadiwadi Fire Sation"),
+    ("truck-2", "Truck 2", "vehicle", 14, 3, "Vadiwadi Fire Station"),
 ]
 
 
