@@ -1,5 +1,8 @@
 import json
+import shutil
 import sqlite3
+import subprocess
+import sys
 
 import pytest
 from conftest import CSRF, ROOT, Client
@@ -310,6 +313,33 @@ def test_state_survives_a_restart(settings):
         assert after["plan_hash"] == before["plan_hash"]
         log = c.get("/api/audit").json()
         assert log["intact"] and len(log["entries"]) >= audits
+
+
+def test_backup_taken_while_running_restores_elsewhere(settings, tmp_path):
+    script, saved, moved = ROOT / "scripts/backup.py", tmp_path / "backup", tmp_path / "elsewhere"
+    with Client(create_app(settings), headers=CSRF) as c:
+        c.as_("operator")
+        clip = (ROOT / "samples/chitravati_rescue.mp4").read_bytes()
+        cid = c.post("/api/clips", data={"title": "kept"}, files={"video": ("a.mp4", clip, "video/mp4")}).json()["id"]
+        subprocess.run([sys.executable, script, "save", settings.data_dir, saved], check=True)
+        c.post("/api/incidents", json={"x": 4700, "y": 3300, "people": 2})  # after the backup
+    subprocess.run([sys.executable, script, "restore", saved, moved], check=True)
+    assert subprocess.run([sys.executable, script, "restore", saved, moved]).returncode == 1  # never overwrites
+    shutil.rmtree(settings.data_dir)
+    settings.data_dir = moved
+    with Client(create_app(settings), headers=CSRF) as c:
+        c.as_("operator")
+        assert c.get(f"/api/clips/{cid}/video").content == clip
+        assert c.get("/api/incidents").json() == [] and c.get("/api/audit").json()["intact"]
+
+
+def test_large_or_unsized_bodies_need_a_session(client):
+    client.cookies.clear()
+    big = b"\0" * (2 << 20)
+    assert client.post("/api/clips", data={"title": "x"}, files={"video": ("a.mp4", big, "video/mp4")}).status_code == 401
+    client.as_("operator")
+    assert client.post("/api/clips", content=iter([b"abc"])).status_code == 411
+    assert client.post("/api/incidents", content=big).status_code == 413
 
 
 def test_newer_database_is_refused(tmp_path):

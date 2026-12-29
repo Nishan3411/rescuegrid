@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from functools import lru_cache
 
 import numpy as np
@@ -13,6 +14,12 @@ from .routing import MODES, OFFROAD_SPEED, astar, dijkstra, distances_from, edge
 from .world import World
 
 MAX_SNAP_M = 250.0
+
+# OSM tags an eye clinic and a general hospital alike, so the name is all there is to go on.
+SPECIALIST = re.compile(
+    r"\b(eye|netra\w*|retina|sight|vision|laser|lasik|oral|dental|ent|e\.n\.t|skin|cosmetic|plastic|aesthetique|mental|psychiatric"
+    r"|kidney|kidacare|cancer|diabetes|digestive|gastro|chest|pain|women\W?s|child|children|maternity|homeopathic|ayurvedic|nisargopchar)\b",
+    re.I)
 
 
 class PlanError(ValueError):
@@ -64,7 +71,9 @@ class Planner:
         return out
 
     def dry_hospitals(self, stage: float) -> list[dict]:
-        return [p for p in self.world.pois if p["kind"] == "hospital" and self.flood.depth_at(p["x"], p["y"], stage) <= 0.1]
+        """Hospitals above the water, leaving out clinics whose name says they treat one speciality."""
+        return [p for p in self.world.pois if p["kind"] == "hospital" and not SPECIALIST.search(p["name"])
+                and self.flood.depth_at(p["x"], p["y"], stage) <= 0.1]
 
     def assign(self, teams: list[dict], incidents: list[dict], stage: float, max_stops: int = 4) -> dict:
         """Solve the assignment with both methods and order the stops."""

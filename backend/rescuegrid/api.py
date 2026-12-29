@@ -186,10 +186,15 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-rescuegrid") != "1":
             # A cross-site form cannot set a custom header, so this blocks CSRF.
             return JSONResponse({"detail": "missing X-RescueGrid header"}, 403)
+        if "transfer-encoding" in request.headers:
+            return JSONResponse({"detail": "a Content-Length header is required"}, 411)
         length = request.headers.get("content-length", "0")
         limit = (cfg.max_upload_mb + 5) << 20 if request.url.path == "/api/clips" else 1 << 20
         if not length.isdigit() or int(length) > limit:
             return JSONResponse({"detail": "request too large"}, 413)
+        if int(length) > 1 << 20 and not request.app.state.auth.user(request.cookies.get(COOKIE)):
+            # The framework reads a form before it runs the route's own check.
+            return JSONResponse({"detail": "sign in first"}, 401)
         r = await call_next(request)
         r.headers.setdefault("Content-Security-Policy", csp)
         r.headers["X-Content-Type-Options"] = "nosniff"
@@ -373,10 +378,11 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
     @app.get("/api/clips/{cid}/video")
     def video(cid: int, ops: Ops, _: Viewer):
         c = ops.store.one("SELECT video FROM clips WHERE id=?", (cid,))
-        if not c or not Path(c["video"]).exists():
+        path = ops.media(c["video"]) if c else None
+        if not path or not path.exists():
             raise HTTPException(404, "no such clip")
-        kind = {".webm": "video/webm", ".mov": "video/quicktime"}.get(Path(c["video"]).suffix, "video/mp4")
-        return FileResponse(c["video"], media_type=kind, headers={"Cache-Control": "private, max-age=600"})
+        kind = {".webm": "video/webm", ".mov": "video/quicktime"}.get(path.suffix, "video/mp4")
+        return FileResponse(path, media_type=kind, headers={"Cache-Control": "private, max-age=600"})
 
     @app.post("/api/clips/{cid}/process", status_code=202)
     def process_clip(cid: int, request: Request, ops: Ops, user: Verifier):

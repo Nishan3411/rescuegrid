@@ -44,6 +44,10 @@ DEMO_TEAMS = [
 ]
 
 
+def _n(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
 class Operations:
     def __init__(self, cfg: Settings, store: Store):
         self.cfg, self.store = cfg, store
@@ -87,16 +91,15 @@ class Operations:
         tel = json.loads((d / "synthetic_flood.telemetry.json").read_text())
         self.store.run(
             "INSERT INTO clips(title,kind,video,telemetry,credit,hour,stage) VALUES(?,?,?,?,?,?,?)",
-            ("Synthetic flight over Vadodara", "synthetic", str(d / "synthetic_flood.mp4"),
-             str(d / "synthetic_flood.telemetry.json"),
+            ("Synthetic flight over Vadodara", "synthetic", "samples/synthetic_flood.mp4",
+             "samples/synthetic_flood.telemetry.json",
              "Rendered for RescueGrid. Buildings: OpenStreetMap contributors (ODbL). People: cut-outs from COCO "
              "val2017 photographs under CC BY 2.0, listed in samples/synthetic_flood.credits.json.",
              tel["recorded_hour"], tel["water_stage_m"]))
-        real = d / "chitravati_rescue.mp4"
-        if real.exists():
+        if (d / "chitravati_rescue.mp4").exists():
             self.store.run(
                 "INSERT INTO clips(title,kind,video,credit,hour,stage) VALUES(?,?,?,?,?,?)",
-                ("Real rescue footage, Chitravati river, 2021", "real", str(real),
+                ("Real rescue footage, Chitravati river, 2021", "real", "samples/chitravati_rescue.mp4",
                  "Indian Air Force, Government of India, via Wikimedia Commons. Government Open Data License - India. "
                  "Trimmed and re-encoded. Not Vadodara: no telemetry exists, so positions must be set by hand.", 62.0, 5.48))
 
@@ -147,9 +150,15 @@ class Operations:
         with self.store.tx():
             cid = self.store.run(
                 "INSERT INTO clips(title,kind,video,telemetry,credit,hour,stage) VALUES(?,?,?,?,?,?,?)",
-                (title, "upload", str(video), str(telemetry) if telemetry else None, f"Uploaded by {actor}", self.hour, stage))
+                (title, "upload", f"uploads/{video.name}", f"uploads/{telemetry.name}" if telemetry else None,
+                 f"Uploaded by {actor}", self.hour, stage))
             self.store.audit(actor, "clip.upload", f"clip {cid}", title=title, telemetry=bool(telemetry))
         return cid
+
+    def media(self, ref: str) -> Path:
+        """Resolve a stored reference. The database holds no absolute paths, so it can be moved or restored elsewhere."""
+        folder, name = ref.split("/", 1)
+        return {"samples": self.cfg.samples_dir, "uploads": self.cfg.data_dir / "uploads"}[folder] / name
 
     def detector(self) -> PersonDetector:
         if self._detector is None:
@@ -186,8 +195,8 @@ class Operations:
             self.notify({"type": "clip", "id": cid, "progress": round(p, 3)})
 
         try:
-            video = Path(clip["video"])
-            tel = load_telemetry(Path(clip["telemetry"]), self.world, video)[0] if clip["telemetry"] else None
+            video = self.media(clip["video"])
+            tel = load_telemetry(self.media(clip["telemetry"]), self.world, video)[0] if clip["telemetry"] else None
             r = process(video, detector, self.world, self.flood, clip["stage"], tel, progress=progress)
             stats = {"frames_sampled": r.frames, "boxes": r.boxes, "candidates": len(r.candidates),
                      "short_tracks_dropped": r.dropped_tracks, "boxes_without_position": r.unlocated_boxes,
@@ -343,8 +352,8 @@ class Operations:
             for a in result["optimised"]["teams"]:
                 team, stops = by_team[a["team"]], [by_inc[i] for i in a["incidents"]]
                 plan = self.planner.rescue_plan(team, stops, stage, self.hour)
-                ids.append(self._new_mission(actor, "rescue", f"{team['name']}: {len(stops)} stop(s), {plan['people']} people",
-                                             plan, team["id"]))
+                title = f"{team['name']}: {_n(len(stops), 'stop', 'stops')}, {_n(plan['people'], 'person', 'people')}"
+                ids.append(self._new_mission(actor, "rescue", title, plan, team["id"]))
                 for s in stops:
                     self.store.run("UPDATE incidents SET status='assigned' WHERE id=?", (s["id"],))
             if not ids:
@@ -360,8 +369,8 @@ class Operations:
             raise ValueError("the fleet cannot finish this area; reduce it or add drones")
         plan = {"kind": "survey", "request": asdict(req), "total_s": sim["duration"], **sim}
         with self.store.tx():
-            return self._new_mission(actor, "survey", f"Survey {req.width:.0f} x {req.height:.0f} m with {req.drones} drone(s)",
-                                     plan, None)
+            title = f"Survey {req.width:.0f} x {req.height:.0f} m with {_n(req.drones, 'drone', 'drones')}"
+            return self._new_mission(actor, "survey", title, plan, None)
 
     def _new_mission(self, actor, kind, title, plan, team) -> int:
         raw = json.dumps(plan, separators=(",", ":"), sort_keys=True)
