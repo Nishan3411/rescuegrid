@@ -51,7 +51,7 @@ export function SurveyPanel() {
       {!can("plan") && <Notice>Your role cannot plan flights.</Notice>}
       {sim && (
         <Section title="Simulated flight">
-          <Facts items={[["Duration", minutes(sim.duration)], ["Coverage", `${(sim.coverage * 100).toFixed(1)} %`], ["Lanes", sim.lanes], ["Closest approach", sim.min_separation ? `${sim.min_separation.toFixed(0)} m` : "one drone"]]} />
+          <Facts items={[["Duration", minutes(sim.duration)], ["Coverage", `${(sim.coverage * 100).toFixed(1)} %`], ["Lanes", sim.lanes], ["Closest approach", sim.min_separation === null ? "does not apply" : `${sim.min_separation.toFixed(0)} m`]]} />
           <table className="grid"><thead><tr><th>Drone</th><th className="n">Altitude</th><th className="n">Flights</th><th className="n">Lowest battery</th></tr></thead>
             <tbody>{sim.drones.map((d) => <tr key={d.id}><th scope="row">{d.id}</th><td className="n">{d.altitude} m</td><td className="n">{d.sorties}</td><td className="n">{d.min_battery.toFixed(0)} %</td></tr>)}</tbody></table>
           {!sim.finished && <Notice tone="bad">The fleet cannot finish this area. Reduce it or add drones.</Notice>}

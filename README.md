@@ -127,7 +127,7 @@ $ curl -b operator.jar -H 'X-RescueGrid: 1' -X POST $B/api/missions/1/start
 
 ```bash
 uv pip install -r requirements-dev.txt
-.venv/bin/python -m pytest                       # 136 tests
+.venv/bin/python -m pytest                       # 137 tests
 (cd frontend && npx tsc --noEmit && npm test)    # type check and 4 tests
 ```
 

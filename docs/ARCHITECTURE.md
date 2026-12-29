@@ -149,8 +149,10 @@ external copy would be needed for stronger evidence.
 ## Drone simulation
 
 Lanes run along the longer side with 20 % overlap and are divided among the drones. Drone *i* flies 12 m
-above drone *i − 1*, and height changes happen only above the base, in a corridor that one drone holds
-at a time. Separation thus follows from the rules, and a separate check measures it at every step.
+above drone *i − 1*, and height changes happen only in a cylinder over the base that one drone holds at a
+time. The cylinder must be empty before it is taken, and all other drones hover outside until it is released.
+A separate check measures separation at every step. It earned its place: an earlier version let a
+descending drone pass through one that waited above the base, which a sweep of random layouts exposed.
 
 The battery model uses constant power for climb, cruise and hover. A drone turns back when its energy
 equals the cost of flying home against the wind plus the reserve. The whole flight is computed when

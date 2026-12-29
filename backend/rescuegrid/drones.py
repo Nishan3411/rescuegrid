@@ -6,7 +6,9 @@ seed always give the same trajectory.
 
 Separation has two layers. Each drone owns a transit and survey altitude, at
 least ``LAYER_M`` apart, so level flight cannot conflict. Altitude changes are
-only allowed in a cylinder over the base that one drone may hold at a time.
+only allowed in a cylinder over the base that one drone may hold at a time. It
+can be taken only while no other drone is inside, and until it is released
+everyone else, level traffic included, hovers outside.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import numpy as np
 
 LAYER_M = 12.0
 CONFLICT_H, CONFLICT_V = 25.0, 8.0
+CYLINDER_R = 45.0  # radius of the climb and descent cylinder over the base
 DT = 1.0
 
 
@@ -122,6 +125,12 @@ def simulate(req: SurveyRequest, spec: DroneSpec = DroneSpec(), max_s: float = 3
     def sample(d: _Drone) -> list:
         return [*(round(float(v), 1) for v in d.pos), round(100 * d.energy / spec.battery_wh, 1), d.state]
 
+    def inside(d: _Drone) -> bool:
+        return math.dist(d.pos[:2], req.base) < CYLINDER_R
+
+    def clear_for(d: _Drone) -> bool:
+        return pad is None and not any(o is not d and o.pos[2] > 0 and inside(o) for o in fleet)
+
     while t < max_s:
         gust = 0.92 * gust + rng.normal(0, 0.35, 2)
         wind = mean + gust
@@ -133,7 +142,8 @@ def simulate(req: SurveyRequest, spec: DroneSpec = DroneSpec(), max_s: float = 3
                     d.energy = spec.battery_wh
                     d.state = "queued"
             elif d.state == "queued":
-                if pad is None:
+                # Drones that wait to land go first; they are using battery.
+                if clear_for(d) and not any(o.state == "hold" for o in fleet):
                     pad, d.state = d.i, "climb"
                     d.sorties += 1
                     log(d, "take-off")
@@ -142,15 +152,25 @@ def simulate(req: SurveyRequest, spec: DroneSpec = DroneSpec(), max_s: float = 3
                 d.pos[2] = min(d.alt, d.pos[2] + spec.climb * DT)
                 if d.pos[2] >= d.alt:
                     pad, d.state, d.target = None, "transit", d.todo[0][0]
-            elif d.state in ("transit", "survey", "return"):
+            elif d.state in ("transit", "survey", "return", "hold"):
                 power = spec.cruise_w
-                goal = np.array(d.base if d.state == "return" else d.target)
+                landing = d.state in ("return", "hold")
+                goal, before, outside = np.array(d.base if landing else d.target), d.pos.copy(), not inside(d)
                 arrived = _advance(d, goal, wind, spec.speed)
+                if landing:
+                    d.state = "return"
+                if inside(d) and pad != d.i and (outside or landing):
+                    if landing and clear_for(d):
+                        pad = d.i
+                    elif landing or pad is not None:
+                        d.pos, arrived, power = before, False, spec.hover_w
+                        if landing:
+                            d.state = "hold"
                 if d.state == "survey":
                     r2 = swath / 2
                     seen |= (np.abs(gx - d.pos[0])[None] <= r2) & (np.abs(gy - d.pos[1])[:, None] <= r2)
                 need = d.energy_home() + spec.reserve * spec.battery_wh
-                if d.state != "return" and d.energy <= need:
+                if not landing and d.energy <= need:
                     if d.state == "survey":
                         # Resume this strip from here on the next battery.
                         d.todo[0] = ((float(d.pos[0]), float(d.pos[1])), d.todo[0][1])
@@ -166,11 +186,7 @@ def simulate(req: SurveyRequest, spec: DroneSpec = DroneSpec(), max_s: float = 3
                         d.state = "return"
                         log(d, "return: area finished")
                 elif arrived:
-                    d.state = "hold"
-            elif d.state == "hold":
-                power = spec.hover_w
-                if pad is None:
-                    pad, d.state = d.i, "descend"
+                    d.state = "descend"
             elif d.state == "descend":
                 power = spec.hover_w
                 d.pos[2] = max(0.0, d.pos[2] - spec.climb * DT)

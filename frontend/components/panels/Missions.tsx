@@ -28,7 +28,7 @@ function Compare({ p }: { p: PlanPreview }) {
 function Detail({ m }: { m: Mission }) {
   if (m.plan.kind === "survey") {
     const p = m.plan;
-    return <p>{p.request.drones} drones at {p.drones.map((d) => d.altitude).join(", ")} m cover {(p.coverage * 100).toFixed(0)} % in {minutes(p.total_s)}. Closest approach {p.min_separation?.toFixed(0) ?? "none"} m. Lowest battery {Math.min(...p.drones.map((d) => d.min_battery)).toFixed(0)} %.</p>;
+    return <p>{p.request.drones} drones at {p.drones.map((d) => d.altitude).join(", ")} m cover {(p.coverage * 100).toFixed(0)} % in {minutes(p.total_s)}. {p.min_separation !== null && `Closest approach ${p.min_separation.toFixed(0)} m. `}Lowest battery {Math.min(...p.drones.map((d) => d.min_battery)).toFixed(0)} %.</p>;
   }
   const p = m.plan;
   return (

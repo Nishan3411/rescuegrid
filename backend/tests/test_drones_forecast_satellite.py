@@ -46,6 +46,17 @@ def test_one_drone_at_a_time_in_the_vertical_corridor():
         assert sum(s[4] in ("climb", "descend") for s in step) <= 1
 
 
+def test_separation_holds_wherever_the_base_is():
+    """A drone once descended through another that waited above the base."""
+    rng = np.random.default_rng(0)
+    for seed in range(60):
+        w, h = rng.uniform(200, 900, 2)
+        base = (2000 + rng.uniform(-600, w + 600), 2000 + rng.uniform(-600, h + 600))
+        r = simulate(SurveyRequest(2000, 2000, w, h, base, drones=int(rng.integers(2, 7)), seed=seed, wind=rng.uniform(0, 7)))
+        assert r["finished"] and r["conflicts"] == 0
+        assert r["min_separation"] is None or r["min_separation"] >= LAYER_M - 0.1
+
+
 def test_lane_spacing_respects_overlap():
     req = SurveyRequest(0, 0, 1000, 600, (0, 0), altitude=50, overlap=0.3)
     strips, swath = lanes(req, 70)
