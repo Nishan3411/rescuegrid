@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>RescueGrid response report</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{font:15px/1.5 system-ui,sans-serif;color:#14302f;background:#fff;max-width:960px;margin:0 auto;padding:24px}
+.warn{background:#c4441c;color:#fff;padding:8px 14px;font-weight:600}h1{font-size:26px;margin:20px 0 4px}
+h2{font-size:18px;margin:28px 0 8px;border-bottom:2px solid #14302f}table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #cdd8d4;vertical-align:top}.n{text-align:right}
+img{max-width:100%;border:1px solid #cdd8d4}dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+dt{font-size:12px;color:#46605d}dd{margin:0;font-size:20px;font-weight:600}.wrap{overflow-x:auto}small{color:#46605d}
+@media print{.warn{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style></head><body><p class="warn">{{ warning }}</p>
+<h1>Flood response report, Vadodara scenario</h1><p>Scenario time {{ f.clock }} IST. Generated {{ f.generated }}.</p>
+<dl><div><dt>River stage</dt><dd>{{ f.flood.stage_m }} m</dd></div><div><dt>Modelled flood extent</dt><dd>{{ f.flood.flooded_km2 }} km²</dd></div>
+<div><dt>People in verified incidents</dt><dd>{{ f.people_total }}</dd></div>
+<div><dt>Delivered to a hospital (simulated)</dt><dd>{{ f.people.get('delivered',0) }}</dd></div></dl>
+<h2>Map</h2><img src="data:image/png;base64,{{ map }}" alt="Map of the modelled flood, incidents and routes">
+<h2>Detections and human decisions</h2>
+<p>{{ f.detections|length }} machine detections: {{ f.counts.get('confirmed',0) }} confirmed, {{ f.counts.get('rejected',0) }} rejected, {{ f.counts.get('pending',0) }} not reviewed. Unreviewed detections are not counted anywhere below.</p>
+{% if f.detections %}<div class="wrap"><table><tr><th>#</th><th class="n">Model score</th><th>Decision</th><th>By</th><th>Incident</th><th>Position</th><th>Note</th></tr>
+{% for d in f.detections %}<tr><td>{{ d.id }}</td><td class="n">{{ '%.2f'|format(d.score) }}</td><td>{{ d.status }}</td><td>{{ d.reviewed_by or '' }}</td><td>{{ d.incident_id or '' }}</td>
+<td>{% if d.location_source=='projected' %}camera projection, 95 % within {{ '%.0f'|format(d.radius95) }} m{% elif d.location_source=='operator' %}placed by operator{% else %}none{% endif %}</td><td>{{ d.note }}</td></tr>{% endfor %}</table></div>{% endif %}
+<h2>Incidents by priority</h2>{% if f.incidents %}<div class="wrap"><table><tr><th>#</th><th class="n">Priority</th><th class="n">People</th><th>Situation</th><th class="n">Depth now</th><th>Status</th><th>Position</th></tr>
+{% for i in f.incidents %}<tr><td>{{ i.id }}</td><td class="n">{{ i.priority.score }}</td><td class="n">{{ i.people }}</td><td>{{ i.exposure|replace('_',' ') }}, {{ 'no special need' if i.vulnerability=='none' else i.vulnerability }}</td><td class="n">{{ i.depth_now }} m</td><td>{{ i.status|replace('_',' ') }}</td><td>{{ i.lat }}, {{ i.lon }}</td></tr>{% endfor %}</table></div>{% else %}<p>No verified incident.</p>{% endif %}
+<p><small>Weights: {% for k,v in f.weights.items() %}{{ k }} {{ v }}{{ ', ' if not loop.last }}{% endfor %}</small></p>
+<h2>Missions and approvals</h2>{% if f.missions %}<div class="wrap"><table><tr><th>#</th><th>Mission</th><th>Status</th><th>Planned by</th><th>Approved by</th><th class="n">Planned min</th><th>Detail</th></tr>
+{% for m in f.missions %}<tr><td>{{ m.id }}</td><td>{{ m.title }}</td><td>{{ m.status }}</td><td>{{ m.created_by }}</td><td>{{ m.approved_by or 'not approved' }}</td><td class="n">{{ m.minutes }}</td><td>{{ m.detail }}</td></tr>{% endfor %}</table></div>{% else %}<p>No mission was planned.</p>{% endif %}
+<h2>Audit trail (latest {{ f.audit|length }})</h2><p>Hash chain {{ 'intact' if f.audit_ok else 'BROKEN' }}.</p><div class="wrap"><table><tr><th>Time (UTC)</th><th>Who</th><th>Action</th><th>Subject</th></tr>
+{% for a in f.audit %}<tr><td>{{ a.at }}</td><td>{{ a.actor }}</td><td>{{ a.action }}</td><td>{{ a.subject }}</td></tr>{% endfor %}</table></div>
+<h2>Sources</h2>{% for c in f.credits %}<p><small>{{ c }}</small></p>{% endfor %}<p class="warn">{{ warning }}</p></body></html>
