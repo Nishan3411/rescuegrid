@@ -8,6 +8,7 @@ redistribution, so they are fetched when needed and never committed.
 
 import json
 import sys
+import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -25,11 +26,18 @@ def main() -> int:
 
     def fetch(image_id: int) -> None:
         path = out / f"{image_id:012d}.jpg"
-        if not path.exists():
-            with urllib.request.urlopen(HOST + path.name, timeout=60) as r:  # noqa: S310 - fixed https host
-                path.write_bytes(r.read())
+        for attempt in range(6):
+            if path.exists():
+                return
+            try:
+                with urllib.request.urlopen(HOST + path.name, timeout=60) as r:  # noqa: S310 - fixed https host
+                    path.write_bytes(r.read())
+            except OSError:  # the bucket resets connections now and then
+                if attempt == 5:
+                    raise
+                time.sleep(2 * attempt + 1)
 
-    with ThreadPoolExecutor(8) as pool:
+    with ThreadPoolExecutor(4) as pool:
         list(pool.map(fetch, chosen["pos"] + chosen["neg"]))
     print(f"{len(list(out.glob('*.jpg')))} images in {out}")
     return 0

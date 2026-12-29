@@ -27,8 +27,8 @@ python scripts/eval/eval_detector.py coco instances_val2017.json /tmp/coco scrip
 
 ## 2. Detector on real drone photographs (VisDrone)
 
-Every fifth or so image of VisDrone2019-DET-val: 100 images, 2462 people, mostly tiny pedestrians in
-dry city streets. The data set is for academic use and is not included here. "Tiled" cuts the image
+Every fifth image of VisDrone2019-DET-val up to 100: 2462 people, mostly tiny pedestrians in dry city
+streets. The data set is for academic use and is not included here. "Tiled" cuts the image
 into 640-pixel tiles, which is what the application does.
 
 ```bash
