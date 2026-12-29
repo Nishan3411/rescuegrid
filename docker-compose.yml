@@ -1,0 +1,29 @@
+# NOT YET BUILT OR TESTED: see the note in Dockerfile.
+services:
+  rescuegrid:
+    build: .
+    image: rescuegrid:1.0.0
+    # Published on the loopback interface only. Put a TLS reverse proxy in front before
+    # opening it to a network (docs/DEPLOYMENT.md).
+    ports:
+      - "127.0.0.1:${RESCUEGRID_PUBLISH_PORT:-7550}:7550"
+    environment:
+      RESCUEGRID_ALLOWED_HOSTS: ${RESCUEGRID_ALLOWED_HOSTS:-127.0.0.1,localhost}
+      RESCUEGRID_SECURE_COOKIE: ${RESCUEGRID_SECURE_COOKIE:-0}
+      RESCUEGRID_DEMO_PASSWORD: ${RESCUEGRID_DEMO_PASSWORD:-}
+      RESCUEGRID_THREADS: ${RESCUEGRID_THREADS:-4}
+      RESCUEGRID_MAX_UPLOAD_MB: ${RESCUEGRID_MAX_UPLOAD_MB:-100}
+      RESCUEGRID_LOG_LEVEL: ${RESCUEGRID_LOG_LEVEL:-info}
+    volumes:
+      - rescuegrid-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 3g
+    stop_grace_period: 20s
+    restart: unless-stopped
+
+volumes:
+  rescuegrid-data:

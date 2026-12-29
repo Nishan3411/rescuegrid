@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+.env
+.env.*
+**/__pycache__
+**/.pytest_cache
+.ruff_cache
+frontend/node_modules
+frontend/.next
+frontend/out
+var
+models
+docs
+backend/tests
+scripts/data
+scripts/eval
