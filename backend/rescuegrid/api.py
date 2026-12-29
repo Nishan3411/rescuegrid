@@ -129,7 +129,7 @@ def inline_script_hashes(index: Path) -> str:
 
 def create_app(cfg: Settings | None = None) -> FastAPI:
     cfg = cfg or Settings()
-    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    cfg.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
