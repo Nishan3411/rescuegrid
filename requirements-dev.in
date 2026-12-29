@@ -1,0 +1,8 @@
+-r requirements.in
+pytest
+httpx
+websockets
+amqtt
+rasterio
+av
+ruff

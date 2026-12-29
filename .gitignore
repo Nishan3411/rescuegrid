@@ -1,0 +1,15 @@
+.venv/
+node_modules/
+.next/
+frontend/out/
+var/
+models/*.onnx
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.env
+*.db*
+.DS_Store
+next-env.d.ts
+*.tsbuildinfo

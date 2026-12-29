@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+numpy
+scipy
+opencv-python-headless
+onnxruntime
+argon2-cffi
+reportlab
+jinja2
+python-multipart
+paho-mqtt
