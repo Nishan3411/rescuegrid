@@ -166,7 +166,8 @@ docs/                 architecture, deployment, evaluation
 ## Deployment
 
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) covers settings, TLS, backup, upgrade and what real use would require.
-A `Dockerfile` and `docker-compose.yml` are included but **not yet built or tested**.
+The container was run on linux/arm64: a mission could not start before a commander approved it, and it was still under way after a
+restart. Footage processing has not been tried in the container, nor has linux/amd64.
 
 ## Limitations
 

@@ -4,8 +4,8 @@ RescueGrid is a simulation. Deploy it for demonstrations, teaching and exercises
 used for real rescue decisions; the last section lists what would have to change first.
 
 **Status:** the local run below was followed from a clean clone and is covered by the end-to-end test.
-The container files have **not yet been built or tested**, because Docker was not available on the
-development machine. The TLS proxy section has not been tested either.
+The container was built and run on linux/arm64: sign-in, incidents, planning, approval, start, PDF report and a restart with the
+data kept. Footage processing in the container and linux/amd64 have not been tried. The TLS proxy section has not been tested either.
 
 ## Requirements
 
@@ -50,7 +50,7 @@ important ones:
 | `RESCUEGRID_SECURE_COOKIE` | `0` | Set to `1` behind HTTPS |
 | `RESCUEGRID_DEMO_PASSWORD` | empty | Fixed password for the demo accounts, read only when the database is created |
 
-## Container run (not yet built or tested)
+## Container run
 
 ```bash
 docker compose up --build -d
