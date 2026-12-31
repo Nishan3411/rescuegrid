@@ -63,6 +63,22 @@ the model, and the final image contains neither Node nor npm. Base images are pi
 10001 with a read-only root file system, no capabilities and one writable volume, `rescuegrid-data`,
 mounted at `/data`. The port is published on the loopback interface only.
 
+The container was last built before the present interface was made. The steps have not changed.
+
+## The public site
+
+`site/` is static and separate from the application. It needs no server of its own.
+
+```bash
+(cd frontend && npm ci)                        # the site uses its 3D code and styles
+cd site && npm ci && npm run build             # result in site/out
+SITE_BASE=/rescuegrid npm run build            # if it will live below a path
+npm run check                                  # after a build without SITE_BASE
+```
+
+Upload `site/out` to any static host. It has not been deployed anywhere yet. `site/scripts/record.py` records its data again from the real
+program; the results are in the repository, so this is needed only after a change to the engines.
+
 ## Health
 
 `GET /healthz` needs no sign-in, queries the database and returns
@@ -96,7 +112,7 @@ proxy on the same machine is trusted for `X-Forwarded-For`. For any other addres
 
 ## Accounts
 
-An admin can add and disable accounts on the Records page or through the API. Replace the shared demo accounts before anyone else gets access:
+An admin can add and disable accounts on the Settings page or through the API. Replace the shared demo accounts before anyone else gets access:
 
 ```bash
 B=http://127.0.0.1:7550; H='X-RescueGrid: 1'; J='Content-Type: application/json'

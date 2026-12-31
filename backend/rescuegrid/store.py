@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+# Tables that only add something do not raise the version: an older program can still open the file.
 SCHEMA_VERSION = 1
 
 SCHEMA = """
@@ -57,6 +58,15 @@ CREATE TABLE IF NOT EXISTS missions(
 CREATE TABLE IF NOT EXISTS audit(
   seq INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL,
   detail TEXT NOT NULL, prev TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS track(
+  mission_id INTEGER NOT NULL REFERENCES missions(id) ON DELETE CASCADE, hour REAL NOT NULL, elapsed REAL NOT NULL,
+  held INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS track_mission ON track(mission_id, hour);
+CREATE TABLE IF NOT EXISTS messages(
+  id INTEGER PRIMARY KEY, audience TEXT NOT NULL, channel TEXT NOT NULL, body TEXT NOT NULL,
+  x REAL, y REAL, radius REAL, hour REAL NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','approved','withdrawn')),
+  created_by TEXT NOT NULL, created_at TEXT NOT NULL, decided_by TEXT, decided_at TEXT);
 
 CREATE TRIGGER IF NOT EXISTS mission_starts_pending BEFORE INSERT ON missions
 WHEN NEW.status <> 'pending' OR NEW.approved_by IS NOT NULL
@@ -79,6 +89,16 @@ BEGIN SELECT RAISE(ABORT, 'a detection must start unverified'); END;
 CREATE TRIGGER IF NOT EXISTS detection_needs_reviewer BEFORE UPDATE ON detections
 WHEN NEW.status <> 'pending' AND NEW.reviewed_by IS NULL
 BEGIN SELECT RAISE(ABORT, 'a decision needs a reviewer'); END;
+
+CREATE TRIGGER IF NOT EXISTS message_starts_draft BEFORE INSERT ON messages
+WHEN NEW.status <> 'draft'
+BEGIN SELECT RAISE(ABORT, 'a message must start as a draft'); END;
+
+CREATE TRIGGER IF NOT EXISTS message_needs_second_person BEFORE UPDATE ON messages
+WHEN NEW.status = 'approved' AND (
+  OLD.status <> 'draft' OR NEW.decided_by IS NULL OR NEW.decided_by = OLD.created_by
+  OR NEW.body <> OLD.body OR NEW.created_by <> OLD.created_by)
+BEGIN SELECT RAISE(ABORT, 'message has no valid approval'); END;
 
 CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
 BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;

@@ -1,0 +1,54 @@
+:root {
+  color-scheme: dark;
+  --bg: light-dark(#dde5e1, #080e13);
+  --panel: light-dark(#f8f9f6, #101a22);
+  --raise: light-dark(#ebefeb, #172530);
+  --press: light-dark(#dbe3de, #20323f);
+  --line: light-dark(#cbd4cf, #243643);
+  --edge: light-dark(#8a9aa0, #5b7484);
+  --text: light-dark(#13212a, #f0f5fa);
+  --soft: light-dark(#4a5c66, #a2b5c2);
+
+  /* Orange: a person has to decide, or the main action. Blue: water and information.
+     Green: approved or safe. Red: people in danger, or something is broken. */
+  --decide: light-dark(#b93e0a, #ff6a2b);
+  --on-decide: light-dark(#ffffff, #190a03);
+  --info: light-dark(#0b678e, #38bbea);
+  --safe: light-dark(#0a7049, #3ed49a);
+  --danger: light-dark(#bd1c2c, #ff6a70);
+  --danger-fill: light-dark(#bd1c2c, #fa4c53);
+  --decide-tint: light-dark(#fbe6da, #2a1a14);
+  --info-tint: light-dark(#dcedf5, #0f2733);
+  --safe-tint: light-dark(#dbf0e6, #10291f);
+  --danger-tint: light-dark(#fbe1e2, #2c161b);
+
+  --display: "Space Grotesk Variable", "Avenir Next", sans-serif;
+  --sans: "Inter Variable", -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  --t0: 0.75rem; --t1: 0.8125rem; --t2: 0.875rem; --t3: 1rem; --t4: 1.1875rem; --t5: 1.5rem; --t6: 2rem;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s7: 32px;
+  --r: 3px;
+  --shadow: light-dark(0 8px 28px rgb(20 40 50 / .2), 0 10px 34px rgb(0 0 0 / .5));
+  --quick: 140ms; --ui: 240ms; --move: 340ms; --ease: cubic-bezier(.2, .7, .2, 1);
+}
+:root[data-theme="day"] { color-scheme: light; }
+:root[data-theme="auto"] { color-scheme: light dark; }
+@media (prefers-reduced-motion: reduce) { :root { --quick: 0ms; --ui: 0ms; --move: 0ms; } }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--bg); -webkit-text-size-adjust: 100%; }
+body { margin: 0; font: 400 var(--t2)/1.5 var(--sans); color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure, fieldset { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+fieldset { border: 0; min-width: 0; }
+button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+button:disabled { cursor: not-allowed; }
+a { color: inherit; }
+img, video, canvas, svg { display: block; max-width: 100%; }
+table { border-collapse: collapse; width: 100%; }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; line-height: 1.2; letter-spacing: -.01em; text-wrap: balance; }
+:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; border-radius: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+::selection { background: var(--decide); color: var(--on-decide); }

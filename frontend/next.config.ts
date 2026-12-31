@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 const config: NextConfig = {
   output: "export",
+  trailingSlash: true,
   reactStrictMode: true,
   images: { unoptimized: true },
   // Only used by `npm run dev`; the static export is served by FastAPI.

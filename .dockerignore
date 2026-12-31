@@ -12,6 +12,7 @@ frontend/out
 var
 models
 docs
+site
 backend/tests
 scripts/data
 scripts/eval
