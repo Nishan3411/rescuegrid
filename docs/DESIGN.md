@@ -57,7 +57,19 @@ Defined in `frontend/styles/tokens.css`. The site imports that file.
 
 **The site says what fails.** The one bright section is about the model missing two of three people in real drone photographs.
 
-The scene is drawn by code with the modules in `frontend/twin/`; there are no model files. It loads after the text, pauses when hidden, and lowers its resolution if frames take too long. Without WebGL a still image takes its place, and the three exercises still work.
+![Four parts of the site: the street with the people found, the city under eight metres of water, the approved boat on its way, and the crowd with those the model found in blue](images/exercises.webp)
+
+**Every exercise has its own model, cut out of the same city.** The earth is visible at the cut edges, like a block on a table.
+
+- **The street** where the twelve pictures were taken, at night. The searchlight of the drone rests on the roof or the water of the picture being judged. Each answer leaves a ring in its colour, and the end shows the people where they really were.
+- **The river** is the whole city. The slider fills it with water and closes the roads. Heights are drawn eight times larger here.
+- **The barrier.** The route of one plan is a strip of the city. Every attempt to avoid the second person pushes the boat against a closed barrier. Only the second person opens it; then the route turns solid and green, and the boat sails.
+- **The crowd.** Four ranks of fifty people in daylight, as tall as they are in a drone picture. A line of light goes over them, and those the model finds turn blue. How many is measured, which ones is drawn by lot, and the page says so.
+- **The table.** The picture of the application lies flat like a map and stands up while the page is scrolled.
+
+Boat, barrier and people are drawn larger than life so that they can be seen. The page says so beside the barrier.
+
+The scenes are drawn by code with the modules in `frontend/twin/`; there are no model files. Each loads when it comes near the window, pauses when hidden, and lowers its resolution if frames take too long. Without WebGL the flight is a still image, the exercises use flat maps, and the crowd is left out because the bars beside it say the same. With reduced motion every scene stands still and shows its end state.
 
 ## Application
 
@@ -81,6 +93,12 @@ The scene is drawn by code with the modules in `frontend/twin/`; there are no mo
 ![A plan before approval](images/approve.webp)
 
 **Time is a control.** The strip below the map shows the river over six days. Dragging it looks ahead without moving the exercise. Playback repeats what happened from the log.
+
+**Light shows where a person is needed.** An orange column stands over every open candidate and every plan that waits for a second person. It turns green for a moment after approval, then goes.
+
+**Movement explains a change.** The city grows once per load. A new route draws itself from its start, boats leave a wake, and a line runs through the area a drone is searching. A decided candidate's sheet turns over. With reduced motion everything is in place at once.
+
+**The sign-in page is an illustration.** It is built from the app's own models, is marked Simulation, and shows no real place or event.
 
 **The word Simulation stays on the screen,** on the map, in the reports and in every message. Messages can be drafted and approved, and are never sent.
 

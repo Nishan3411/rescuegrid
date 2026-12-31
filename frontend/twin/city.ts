@@ -3,13 +3,20 @@ import type { City } from "../lib/types";
 import { HAZE, densify, random, type Field, type Shared } from "./field";
 import type { Palette } from "./palette";
 
+/**
+ * How far a wave has come that lets the city grow from the middle: x and z of the middle, how far it has
+ * come, and how long one building takes, in metres. The default lies past everything, so all is grown.
+ */
+const rise = () => ({ value: new THREE.Vector4(0, 0, 1e9, 1) });
+const GROWN = "uniform vec4 uRise; float grown(vec2 p){ float k=clamp((uRise.z-distance(p,uRise.xy))/uRise.w,0.,1.)-1.; return 1.+2.4*k*k*k+1.4*k*k; }";
+
 /** Every mapped footprint, extruded and merged into one mesh. */
 export class Buildings {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
   readonly u: Record<string, THREE.IUniform>;
 
   constructor(field: Field, shared: Shared, p: Palette, buildings: City["buildings"], lights = 0) {
-    this.u = { ...shared, uRoof: { value: p.roof.clone() }, uWall: { value: p.wall.clone() }, uLights: { value: lights }, uGhost: { value: 0 } };
+    this.u = { ...shared, uRoof: { value: p.roof.clone() }, uWall: { value: p.wall.clone() }, uLights: { value: lights }, uGhost: { value: 0 }, uRise: rise() };
     const L = field.lift, H = field.size.height;
     const pos: number[] = [], nor: number[] = [], info: number[] = []; // info: metres along the wall, metres above ground, seed, is roof
     const rnd = random(11);
@@ -38,10 +45,11 @@ export class Buildings {
     const m = new THREE.MeshLambertMaterial();
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.u);
-      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec4 info; varying vec4 vI; varying float vDist; varying vec3 vP;")
+      s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\nattribute vec4 info; uniform float uLift; varying vec4 vI; varying float vDist,vNew; varying vec3 vP; ${GROWN}`)
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nfloat up=grown(position.xz); transformed.y-=(info.y+2.)*uLift*(1.-up); vNew=clamp(up,0.,1.); vNew*=4.*(1.-vNew);")
         .replace("#include <project_vertex>", "#include <project_vertex>\nvI=info; vDist=-mvPosition.z; vP=position;");
       s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>
-        ${HAZE} uniform vec3 uRoof,uWall; uniform float uLights,uGhost,uTime; varying vec4 vI; varying float vDist; varying vec3 vP;
+        ${HAZE} uniform vec3 uRoof,uWall; uniform float uLights,uGhost,uTime; varying vec4 vI; varying float vDist,vNew; varying vec3 vP;
         float h1(vec2 p){ return fract(sin(dot(p,vec2(12.9,78.2)))*43758.5); }`)
         .replace("#include <color_fragment>", `
           float lit=0.; vec3 base;
@@ -58,7 +66,7 @@ export class Buildings {
             lit=mix(uLights*.05,lit,show);
           }
           diffuseColor.rgb=base;`)
-        .replace("#include <opaque_fragment>", `outgoingLight+=vec3(1.,.66,.32)*lit*.9;
+        .replace("#include <opaque_fragment>", `outgoingLight+=vec3(1.,.66,.32)*lit*.9+vec3(.10,.44,.62)*vNew*(.35+.65*vI.w);
           #include <opaque_fragment>`)
         .replace("#include <fog_fragment>", "gl_FragColor.rgb=haze(gl_FragColor.rgb,vDist);");
     };
@@ -170,7 +178,7 @@ export function hospitals(field: Field, pois: City["pois"], color = "#3ed49a"): 
  * Trees where the satellite image is green. Their number, place within a pixel
  * and size are illustrative; the image only says where vegetation is.
  */
-export function trees(field: Field, shared: Shared, p: Palette, photo: ImageData, buildings: City["buildings"], count: number): THREE.InstancedMesh {
+export function trees(field: Field, shared: Shared, p: Palette, photo: ImageData, buildings: City["buildings"], count: number, wave: THREE.IUniform = rise()): THREE.InstancedMesh {
   const { width: W, height: H } = field.size, rnd = random(5), taken = new Set<number>();
   const key = (x: number, y: number) => Math.floor(x / 12) * 4096 + Math.floor(y / 12);
   for (const b of buildings) for (const [x, y] of densify([...b.p, b.p[0]!], 10)) taken.add(key(x, y));
@@ -185,8 +193,9 @@ export function trees(field: Field, shared: Shared, p: Palette, photo: ImageData
   geo.scale(1, 1.15, 1);
   const mat = new THREE.MeshLambertMaterial({ color: p.tree, flatShading: true });
   mat.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uFog: shared.uFog, uFogRange: shared.uFogRange });
-    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying float vDist;").replace("#include <project_vertex>", "#include <project_vertex>\nvDist=-mvPosition.z;");
+    Object.assign(s.uniforms, { uFog: shared.uFog, uFogRange: shared.uFogRange, uRise: wave });
+    s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\nvarying float vDist; ${GROWN}`)
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed*=max(0.,grown(instanceMatrix[3].xz));").replace("#include <project_vertex>", "#include <project_vertex>\nvDist=-mvPosition.z;");
     s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\n${HAZE} varying float vDist;`).replace("#include <fog_fragment>", "gl_FragColor.rgb=haze(gl_FragColor.rgb,vDist);");
   };
   const mesh = new THREE.InstancedMesh(geo, mat, spots.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();

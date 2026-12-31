@@ -22,7 +22,9 @@ export async function task(page) {
 
   const find = page.locator("#find");
   await find.scrollIntoViewIfNeeded();
-  await expect(find.locator(".house")).toHaveAttribute("d", /M/, { timeout: 10_000 });
+  const street = find.locator(".find-map"), spots = street.locator(".spots-3d b");
+  await expect(street).toHaveAttribute("data-depth", "deep", { timeout: 25_000 });
+  await expect(spots.first()).toHaveAttribute("data-tone", "now");
   const say = { person: "Someone new", again: "Already counted", nobody: "Not a person" };
   await find.getByRole("button", { name: say.nobody }).click();
   await find.getByRole("button", { name: "Take the last one back" }).click();
@@ -30,24 +32,28 @@ export async function task(page) {
   await find.getByRole("button", { name: say.person }).focus();
   await page.keyboard.press("1");
   await expect(find.getByRole("heading", { name: "Ten. That is right." })).toBeVisible();
-  await expect(find.locator(".truth")).toHaveCount(10);
+  await expect(street).toHaveAttribute("aria-label", /true position of all ten people/);
+  await expect(street.locator('.spots-3d [data-tone="person"]')).toHaveCount(10);
+  await expect(street.locator('.spots-3d [data-tone="again"]')).toHaveCount(2);
   await find.getByRole("button", { name: "Start again" }).click();
   await find.getByRole("button", { name: "Show me the answer" }).click();
   await expect(find.getByRole("heading", { name: "Ten people." })).toBeVisible();
 
   const river = page.locator("#river"), pull = river.getByRole("slider");
-  const colour = () => river.locator("canvas").evaluate((c) => { const d = c.getContext("2d").getImageData(1030, 420, 40, 40).data; let b = 0; for (let i = 0; i < d.length; i += 4) b += d[i + 2] - d[i]; return b / (d.length / 4); });
+  const block = river.locator(".river-map");
+  await block.scrollIntoViewIfNeeded();
+  await expect(block).toHaveAttribute("data-depth", "deep", { timeout: 25_000 });
+  // How blue the middle of the block is, read from a picture of the page.
+  const colour = async () => { await page.waitForTimeout(1800); const shot = (await block.screenshot()).toString("base64"); return page.evaluate(async (b64) => { const i = new Image(); i.src = `data:image/png;base64,${b64}`; await i.decode(); const c = document.createElement("canvas"); c.width = i.width; c.height = i.height; const x = c.getContext("2d"); x.drawImage(i, 0, 0); const d = x.getImageData(i.width * 0.3, i.height * 0.35, i.width * 0.4, i.height * 0.3).data; let b = 0; for (let k = 0; k < d.length; k += 4) b += d[k + 2] - d[k]; return b / (d.length / 4); }, shot); };
   await pull.focus();
   await page.keyboard.press("Home");
   await expect(river.locator(".river-trip")).not.toContainText("No route");
   await expect(river.locator(".river-n")).toContainText("0.0 km²");
-  await page.waitForTimeout(200);
   const dry = await colour();
   await page.keyboard.press("End");
   await expect(river.locator(".river-trip")).toContainText("No route");
   await expect(river.locator(".river-n")).toContainText(`${flood.km2.at(-1).toFixed(1)} km²`);
-  await page.waitForTimeout(200);
-  expect(await colour()).toBeGreaterThan(dry + 30);
+  expect(await colour()).toBeGreaterThan(dry + 20);
 
   const gate = page.locator("#sign");
   for (const [name, what] of [["Start it without a signature", "early"], ["Sign as an operator", "sign"], ["Sign your own plan", "own"], ["Sign a plan that has changed", "changed"], ["Go around the program", "direct"]]) {
@@ -55,7 +61,9 @@ export async function task(page) {
     await expect(gate).toContainText(answers.find((a) => a.what === what).answer);
   }
   await expect(gate.locator(".gate-plan .signed")).toHaveText("Waiting for a second person");
+  await expect(gate.locator(".gate-map")).toHaveAttribute("aria-label", /closed barrier/);
   await gate.getByRole("button", { name: "Ask a second person" }).click();
+  await expect(gate.locator(".gate-map")).toHaveAttribute("aria-label", /barrier is open/);
   await expect(gate.locator(".gate-plan .signed")).toHaveText("Approved by a second person");
 
   const nav = page.getByRole("navigation", { name: "Main" });

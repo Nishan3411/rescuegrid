@@ -3,6 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { minutes } from "@/lib/format";
 import type { Pt } from "@/lib/types";
+import { spot, useSpace } from "@/components/space";
+import { write } from "@/twin/stage";
+import type { RiverSpace } from "~/scene/river";
 import { useTwin } from "./near";
 import { BASE, data } from "./repo";
 
@@ -10,15 +13,16 @@ const { width: W, height: H } = data.world, K = 5, PW = W / K, PH = H / K, F = d
 const px = (p: Pt): Pt => [p[0] / K, (H - p[1]) / K];
 const between = (list: number[], m: number) => { const i = Math.min(list.length - 1, m / F.step), a = Math.floor(i), b = Math.min(list.length - 1, a + 1); return list[a]! + (list[b]! - list[a]!) * (i - a); };
 
-/** The whole map as a flat sheet: every pixel knows at which river height it goes under. */
+/** The whole city as a block that fills with water. Without WebGL it is a flat map: every pixel knows at which river height it goes under. */
 export function River() {
   const box = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), twin = useTwin(box);
   const [stage, setStage] = useState(2.5), [photo, setPhoto] = useState<HTMLImageElement>();
-  const near = !!twin;
-  useEffect(() => { if (!near) return; const i = new Image(); i.onload = () => setPhoto(i); i.src = `${BASE}/satellite.webp`; }, [near]);
+  const near = !!twin, names = useRef<HTMLDivElement>(null);
+  const { canvas: deep, space, depth, id } = useSpace<RiverSpace>(async (c, o) => { const m = await import("~/scene/river"); const made = await m.river(c, twin!, data, BASE, GOAL, { ...o, names: (l) => write(names.current?.children, l) }); return made; }, near ? "city" : "");
+  useEffect(() => { if (!near || depth !== "flat") return; const i = new Image(); i.onload = () => setPhoto(i); i.src = `${BASE}/satellite.webp`; }, [near, depth]);
 
   const sheet = useMemo(() => {
-    if (!twin) return null;
+    if (!twin || depth !== "flat") return null;
     const { rows, cols, cell } = data.world, fill = new Float32Array(PW * PH), hand = new Float32Array(PW * PH), g = twin.grid;
     for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) {
       const u = Math.min(cols - 1.001, Math.max(0, (x * K) / cell - 0.5)), v = Math.min(rows - 1.001, Math.max(0, (y * K) / cell - 0.5)), c = Math.floor(u), r = Math.floor(v), a = u - c, b = v - r, i = r * cols + c;
@@ -34,7 +38,7 @@ export function River() {
       return { line, shut, big: r.s >= 40 };
     });
     return { fill, hand, roads };
-  }, [twin]);
+  }, [twin, depth]);
 
   const i = Math.min(F.km2.length - 1, Math.round(stage / F.step)), route = Math.round(stage * 2), truck = data.routes.vehicle[route], boat = data.routes.boat[route]!;
   useEffect(() => {
@@ -79,6 +83,8 @@ export function River() {
     return () => cancelAnimationFrame(draw);
   }, [sheet, photo, stage, boat, truck]);
 
+  useEffect(() => { if (depth === "deep") space.current?.set(stage, truck ? data.ways[truck.way]! : null, data.ways[boat.way]!); }, [depth, space, stage, truck, boat]);
+
   const rows: [string, string, string][] = [
     ["Under water", `${between(F.km2, stage).toFixed(1)} km²`, `of ${F.map} km²`], ["Roads closed to trucks", `${between(F.closed, stage).toFixed(0)} km`, `of ${Math.round(F.roads)} km`],
     ["Buildings standing in it", F.buildings[i]!.toLocaleString("en"), `of ${F.buildingsAll.toLocaleString("en")}`], ["Hospitals and clinics", String(F.health[i]!), `of ${F.healthAll}`],
@@ -86,7 +92,10 @@ export function River() {
   return (
     <section className="river" id="river" aria-labelledby="river-h">
       <div className="river-body" ref={box}>
-        <div className="river-map"><canvas ref={canvas} width={PW} height={PH} role="img" aria-label={`Map of the city with the river at ${stage.toFixed(2)} metres. Closed roads are red.`} />{twin === null && <p>The map did not load. The figures beside it still work.</p>}</div>
+        <div className="river-map" data-depth={depth} role="img" aria-label={`Relief of the city with the river at ${stage.toFixed(2)} metres. Closed roads are red.`} onPointerMove={(e) => { const [x, y, w, h] = spot(e); space.current?.pointer((x / w) * 2 - 1, (y / h) * 2 - 1); }} onPointerLeave={() => space.current?.pointer(0, 0)}>
+          {depth === "flat" ? <canvas ref={canvas} width={PW} height={PH} /> : near && <><canvas key={id} ref={deep} className="deep" /><div className="tags-3d" ref={names}><b /><b /></div><p className="tall">Heights are drawn eight times larger</p></>}
+          {twin === null && <p>The map did not load. The figures beside it still work.</p>}
+        </div>
         <div className="river-side">
           <h2 id="river-h">Raise the river yourself.</h2>
           <p className="lede">Above two and a half metres, a truck from the fire station cannot reach these people any more. A boat still can.</p>

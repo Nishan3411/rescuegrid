@@ -4,6 +4,7 @@ import { useApp } from "@/lib/context";
 import { gridRef } from "@/lib/format";
 import { useDay, useMotion, usePrefs } from "@/lib/prefs";
 import { MapScene, type Marker, type Probe, type Show, type Unit } from "@/lib/scene";
+import type { Beacon } from "@/twin/marks";
 import { Icon } from "../icons";
 import { Check } from "../ui";
 
@@ -28,6 +29,28 @@ function usePins(): Pin[] {
     // The selected one is placed first, so it is never folded into another pin.
     return out.sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
   }, [detections, incidents, state.drones, state.teams, layers.points, layers.replay, selected]);
+}
+
+/** Places where somebody has to decide: candidates, and plans that wait for a second person. What was just accepted stands in green for a moment. */
+function useBeacons(): Beacon[] {
+  const { detections, missions, layers } = useApp(), before = useRef(new Set<string>()), [won, setWon] = useState<Beacon[]>([]);
+  const [open, good] = useMemo(() => {
+    const open: Beacon[] = [], good: Beacon[] = [];
+    for (const d of detections) if (d.x !== null && d.y !== null && (d.status === "pending" || d.status === "confirmed")) (d.status === "pending" ? open : good).push({ id: `detection-${d.id}`, x: d.x, y: d.y, tone: d.status === "pending" ? "decide" : "safe" });
+    for (const m of missions) if (m.status === "pending" || m.status === "approved") {
+      const p = m.plan, at = p.kind === "rescue" ? { x: p.pts[0]![0], y: p.pts[0]![1] } : { x: p.request.x + p.request.width / 2, y: p.request.y + p.request.height / 2 };
+      (m.status === "pending" ? open : good).push({ id: `mission-${m.id}`, ...at, tone: m.status === "pending" ? "decide" : "safe" });
+    }
+    return [open, good];
+  }, [detections, missions]);
+  useEffect(() => {
+    const now = good.filter((g) => before.current.has(g.id));
+    before.current = new Set(open.map((b) => b.id));
+    if (!now.length) return;
+    setWon((old) => [...old, ...now]);
+    setTimeout(() => setWon((old) => old.filter((b) => !now.includes(b))), 3200);
+  }, [open, good]);
+  return useMemo(() => (layers.replay ? [] : [...open, ...won]), [layers.replay, open, won]);
 }
 
 function LayerBox({ show, setShow }: { show: Show; setShow: (s: Show) => void }) {
@@ -67,7 +90,7 @@ function Scale({ mpp }: { mpp: number }) {
 export function Stage({ api, hour, stage, big, setBig, onPin, onPick, onCancelPick, setFollowing }: { api: React.RefObject<MapApi>; hour: number; stage: number; big: boolean; setBig: (v: boolean) => void;
   onPin: (id: string) => void; onPick: (x: number, y: number) => void; onCancelPick: () => void; setFollowing: (k: string | null) => void }) {
   const app = useApp(), { world, grid, city, state, detections, layers, picking, following } = app;
-  const [prefs, setPrefs] = usePrefs(), day = useDay(), motion = useMotion(), pins = usePins();
+  const [prefs, setPrefs] = usePrefs(), day = useDay(), motion = useMotion(), pins = usePins(), beacons = useBeacons();
   const host = useRef<HTMLDivElement>(null), els = useRef(new Map<string, HTMLButtonElement>());
   const [failed, setFailed] = useState(false), [probe, setProbe] = useState<Probe | null>(null), [view, setView] = useState({ bearing: 0, metresPerPixel: 5 }), [open, setOpen] = useState(false);
 
@@ -111,6 +134,10 @@ export function Stage({ api, hour, stage, big, setBig, onPin, onPick, onCancelPi
     scene()?.setMarkers(pins.flatMap((m): Marker[] => { const el = els.current.get(m.id); return el ? [{ id: m.id, x: m.x, y: m.y, alt: m.alt, el, solid: m.solid }] : []; }));
   }, [pins]);
   useEffect(() => { const s = scene(); if (s) s.onPick = picking ? onPick : null; }, [picking, onPick]);
+
+  useEffect(() => { scene()?.setBeacons(beacons); }, [beacons]);
+  // After the settings above, and before the page beside the map says where to look.
+  useEffect(() => { scene()?.arrive(); }, []);
 
   const keys = (e: React.KeyboardEvent) => {
     const s = scene();

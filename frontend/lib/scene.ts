@@ -3,6 +3,7 @@ import { MapControls } from "three/examples/jsm/controls/MapControls.js";
 import { Buildings, Roads, hospitals, trees } from "../twin/city";
 import { Field, densify, sharedUniforms, type Shared } from "../twin/field";
 import { Ground, Water } from "../twin/ground";
+import { Beacons, scan, wake, type Beacon } from "../twin/marks";
 import { Drone, boat, studio, truck } from "../twin/models";
 import { DAY, NIGHT, type Palette } from "../twin/palette";
 import { Rain, path, type PathStyle } from "../twin/sky";
@@ -20,8 +21,11 @@ export interface Probe { x: number; y: number; ground: number; depth: number; ah
 export interface Show { roads: boolean; buildings: boolean; trees: boolean; contours: boolean; grid: boolean; bands: boolean; ahead: boolean; weather: boolean; hospitals: boolean }
 export const SHOW: Show = { roads: true, buildings: true, trees: true, contours: true, grid: true, bands: false, ahead: false, weather: true, hospitals: true };
 
-interface Body { unit: Unit; group: THREE.Object3D; drone?: Drone; cone?: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; since: number; yaw: number; at: THREE.Vector3 }
+interface Body { unit: Unit; group: THREE.Object3D; drone?: Drone; cone?: THREE.Mesh; wake?: ReturnType<typeof wake>; run: number; from: THREE.Vector3; to: THREE.Vector3; since: number; yaw: number; at: THREE.Vector3 }
 
+/** The city grows once per visit, not again after signing in a second time. */
+let arrived = false;
+const ARRIVAL = 1500, LINGER = 1500;
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 /**
@@ -51,10 +55,14 @@ export class MapScene {
   private routes = new THREE.Group();
   private survey = new THREE.Group();
   private rings = new THREE.Group();
-  private stems = new THREE.Group();
+  private beacons: Beacons;
   private bodies = new Map<string, Body>();
   private markers: Marker[] = [];
   private lines: RouteLine[] = [];
+  /** How far each route has been drawn, so that only a new one draws itself. */
+  private drawn = new Map<string, { age: number; gone: number }>();
+  private arrival: { set: number; t0: number } | null = null;
+  private lively = false;
   private area: { area: { x: number; y: number; width: number; height: number }; strips: [Pt, Pt][]; alt: number } | null = null;
   private circles: { x: number; y: number; r: number; color: string }[] = [];
   private show: Show = SHOW;
@@ -94,6 +102,7 @@ export class MapScene {
     this.buildings = new Buildings(this.field, this.shared, this.palette, city.buildings);
     this.crosses = hospitals(this.field, city.pois);
     this.rain = new Rain(this.shared, 420, 2600, "#bcd6e4");
+    this.beacons = new Beacons(this.shared, this.field);
     this.labels = this.cellLabels();
     this.skirt = this.edge();
     this.scene.environment = studio(this.renderer);
@@ -103,7 +112,7 @@ export class MapScene {
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 1.2;
     this.scene.add(this.hemi, this.sun, this.sun.target, this.ground.mesh, this.water.mesh, this.roads.mesh, this.buildings.mesh, this.crosses, this.rain.mesh,
-      this.labels, this.skirt, this.routes, this.survey, this.rings, this.stems);
+      this.labels, this.skirt, this.routes, this.survey, this.rings, this.beacons.group);
 
     this.controls = new MapControls(this.camera, el);
     this.controls.enableDamping = false;
@@ -149,7 +158,7 @@ export class MapScene {
       c.width = img.width; c.height = img.height;
       const x = c.getContext("2d", { willReadFrequently: true })!;
       x.drawImage(img, 0, 0);
-      this.woods = trees(this.field, this.shared, this.palette, x.getImageData(0, 0, c.width, c.height), city.buildings, 9000);
+      this.woods = trees(this.field, this.shared, this.palette, x.getImageData(0, 0, c.width, c.height), city.buildings, 9000, this.buildings.u.uRise);
       this.woods.visible = this.show.trees;
       this.scene.add(this.woods);
       this.shadowAt.w = 0;
@@ -161,20 +170,63 @@ export class MapScene {
   private loop = (now: number) => {
     this.raf = requestAnimationFrame(this.loop);
     if (document.hidden || !this.host.clientWidth) return;
-    const moving = this.tween !== null || now < this.busyUntil || this.stepUnits(now);
+    const moving = this.tween !== null || this.arrival !== null || this.lively || now < this.busyUntil || this.stepUnits(now);
     if (!this.dirty && !moving && !(this.motion && now - this.lastFrame > 32)) return;
     const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
     this.dirty = false;
     if (this.motion) this.clock += dt;
     this.shared.uTime.value = this.clock;
+    if (this.arrival) this.stepArrival(now);
     if (this.tween) this.stepTween(now);
+    // Columns and routes wait until the city stands.
+    const step = this.arrival ? 0 : this.motion ? dt : 9;
+    this.lively = [this.beacons.step(step), this.drawRoutes(step)].some(Boolean) && !this.arrival;
     this.placeUnits(now, dt);
     if (this.following) this.track(dt);
     this.prepare();
     this.renderer.render(this.scene, this.camera);
     this.placeMarkers();
   };
+
+  /** Lets the city grow from the ground while the camera comes down to where it was going anyway. */
+  arrive() {
+    if (arrived || !this.motion) return;
+    arrived = true;
+    this.arrival = { set: 0, t0: 0 };
+    this.host.dataset.arriving = "yes";
+    this.invalidate();
+  }
+  private stepArrival(now: number) {
+    const a = this.arrival!, rise = this.buildings.u.uRise!.value as THREE.Vector4, wide = 1100;
+    if (!a.set) {
+      a.set = now;
+      const to = this.tween?.to ?? [this.controls.target.clone(), this.camera.position.clone().sub(this.controls.target), this.camera.fov];
+      rise.set(to[0].x, to[0].z, 0, wide);
+      this.sun.shadow.intensity = 0;
+      const way = new THREE.Spherical().setFromVector3(to[1]), high = new THREE.Vector3(this.world.width / 2, 80, this.world.height / 2).lerp(to[0], 0.4);
+      const from = this.flat ? to[1].clone() : new THREE.Vector3().setFromSphericalCoords(12500, 0.22, way.theta - 0.75);
+      this.tween = { t0: now, ms: ARRIVAL, from: [this.flat ? to[0].clone() : high, from, to[2]], to };
+    }
+    if (!a.t0) {
+      // The satellite picture and the trees come first, but not for long.
+      if (!this.woods && now - a.set < 300) { if (this.tween) this.tween.t0 = now; return; }
+      a.t0 = now;
+      if (this.tween) this.tween.t0 = now;
+    }
+    const t = Math.min(1, (now - a.t0) / ARRIVAL), { width: W, height: H } = this.world;
+    rise.z = Math.pow(t, 1.15) * (Math.hypot(Math.max(rise.x, W - rise.x), Math.max(rise.y, H - rise.y)) + wide);
+    this.sun.shadow.intensity = THREE.MathUtils.smoothstep(t, 0.6, 1);
+    if (t >= 1) this.settle();
+  }
+  private settle() {
+    this.arrival = null;
+    (this.buildings.u.uRise!.value as THREE.Vector4).set(0, 0, 1e9, 1);
+    this.sun.shadow.intensity = 1;
+    this.shadowAt.w = 0;
+    delete this.host.dataset.arriving;
+    this.invalidate();
+  }
 
   private prepare() {
     const d = this.distance(), t = this.controls.target;
@@ -185,6 +237,7 @@ export class MapScene {
     else this.shared.uFogRange.value.set(Math.max(2600, d * 1.45), Math.max(8200, d * 2.7));
     (this.labels.material as THREE.Material).opacity = THREE.MathUtils.smoothstep(this.metresPerPixel(), 0.7, 2) * (this.show.grid ? 0.55 : 0);
     this.roads.u.uPx!.value = (Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * 2) / this.host.clientHeight;
+    this.beacons.u.uPx!.value = this.roads.u.uPx!.value;
     const rain = this.show.weather && this.motion && !this.flat ? Math.min(1, this.rainMm / 5) : 0;
     this.shared.uRain.value = rain;
     this.rain.mesh.visible = rain > 0.02;
@@ -267,7 +320,7 @@ export class MapScene {
     const p = this.palette = name === "night" ? NIGHT : DAY;
     this.scene.background = p.sky;
     this.shared.uFog.value.copy(p.sky).convertLinearToSRGB();
-    this.ground.palette(p); this.water.palette(p); this.roads.palette(p); this.buildings.palette(p);
+    this.ground.palette(p); this.water.palette(p); this.roads.palette(p); this.buildings.palette(p); this.beacons.palette(name === "day");
     if (this.woods) (this.woods.material as THREE.MeshLambertMaterial).color.copy(p.tree);
     this.hemi.color.copy(p.hemiSky); this.hemi.groundColor.copy(p.hemiGround); this.hemi.intensity = p.hemi;
     this.sun.color.copy(p.sun); this.sun.intensity = p.sunPower;
@@ -275,7 +328,7 @@ export class MapScene {
     (this.skirt.material as THREE.MeshBasicMaterial).color.copy(p.low).multiplyScalar(0.55);
     this.invalidate();
   }
-  setMotion(on: boolean) { this.motion = on; this.invalidate(); }
+  setMotion(on: boolean) { this.motion = on; if (!on && this.arrival) { this.settle(); if (this.tween) this.tween.ms = 1; } this.invalidate(); }
   setShow(s: Show) {
     this.show = s;
     this.roads.mesh.visible = s.roads;
@@ -295,6 +348,7 @@ export class MapScene {
   setStage(stage: number) {
     if (Math.abs(stage - this.shared.uStage.value) < 0.002) return;
     this.shared.uStage.value = stage;
+    this.beacons.drape(stage);
     if (Math.abs(stage - this.draped) > 0.08) {
       this.draped = stage;
       this.setRoutes(this.lines);
@@ -327,16 +381,41 @@ export class MapScene {
   setRoutes(lines: RouteLine[]) {
     this.lines = lines;
     this.clear(this.routes);
+    const now = performance.now(), used = new Set<string>();
     for (const l of lines) {
       if (l.pts.length < 2) continue;
+      const key = [l.pts.length, l.pts[0], l.pts[l.pts.length >> 1], l.pts[l.pts.length - 1]].join(), old = this.drawn.get(key);
+      used.add(key);
+      // Another page may show the same route a moment later: that is not a new route.
+      if (!old || (old.gone && now - old.gone > LINGER)) this.drawn.set(key, { age: 0, gone: 0 }); else old.gone = 0;
       const v = l.pts[0]!.length === 3
         ? l.pts.map(([x, y, z]) => this.field.on(x, y, this.stage, z!))
         : densify(l.pts as Pt[], 22).map(([x, y]) => this.field.on(x, y, this.stage, 1.4));
       const keep = v.filter((p, i) => !i || p.distanceToSquared(v[i - 1]!) > 0.5);
-      if (keep.length > 1) this.routes.add(path(this.shared, keep, l));
+      if (keep.length < 2) continue;
+      const m = path(this.shared, keep, l), meta = m.geometry.getAttribute("meta");
+      m.userData = { key, long: meta.getY(meta.count - 1) };
+      m.material.uniforms.uTip!.value = 0.85;
+      this.routes.add(m);
     }
+    for (const [k, d] of this.drawn) if (!used.has(k)) { if (!d.gone) d.gone = now; else if (now - d.gone > LINGER) this.drawn.delete(k); }
+    this.drawRoutes(0);
     this.invalidate();
   }
+  /** Lets new routes run along their length. Returns true while one still runs. */
+  private drawRoutes(dt: number): boolean {
+    let runs = false;
+    const grown = new Set<string>();
+    for (const m of this.routes.children as ReturnType<typeof path>[]) {
+      const { key, long } = m.userData as { key: string; long: number }, d = this.drawn.get(key);
+      if (!d) continue;
+      if (!grown.has(key)) { d.age = Math.min(1, d.age + dt / Math.min(1.6, Math.max(0.7, long / 2400))); grown.add(key); }
+      m.material.uniforms.uEnd!.value = d.age >= 1 ? 1e9 : ease(d.age) * long + 0.01;
+      if (d.age < 1) runs = true;
+    }
+    return runs;
+  }
+  setBeacons(list: Beacon[]) { this.beacons.set(list); this.lively = true; this.invalidate(); }
 
   setSurvey(area: { x: number; y: number; width: number; height: number } | null, strips: [Pt, Pt][] = [], alt = 60) {
     this.area = area && { area, strips, alt };
@@ -381,12 +460,11 @@ export class MapScene {
       let b = this.bodies.get(u.key);
       if (!b) {
         const drone = u.kind === "drone" ? new Drone() : undefined, group = drone?.group ?? (u.kind === "boat" ? boat() : truck());
-        b = { unit: u, group, drone, from: to.clone(), to: to.clone(), since: now, yaw: 0, at: to.clone() };
+        b = { unit: u, group, drone, run: 0, from: to.clone(), to: to.clone(), since: now, yaw: 0, at: to.clone() };
         if (drone) {
-          b.cone = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4, 1, true), new THREE.MeshBasicMaterial({ color: "#38bbea", transparent: true, opacity: 0.13, side: THREE.DoubleSide, depthWrite: false }));
-          b.cone.renderOrder = 7;
+          b.cone = scan(this.shared);
           this.scene.add(b.cone);
-        }
+        } else if (u.kind === "boat") group.add((b.wake = wake(this.shared)));
         this.bodies.set(u.key, b);
         this.scene.add(group);
       } else {
@@ -421,6 +499,12 @@ export class MapScene {
         b.drone.body.rotation.x = flying && ["survey", "transit", "return"].includes(b.unit.state) ? -0.16 : 0;
         b.drone.look(b.unit.state === "survey" ? 80 : 25);
         b.drone.update(dt, flying ? 1 : 0, this.clock);
+      }
+      if (b.wake) {
+        const goes = this.motion && now - b.since < 1400 && Math.hypot(dx, dz) > 0.5 && this.field.depth(b.at.x, this.world.height - b.at.z, this.stage) > 0.15;
+        b.run += ((goes ? 1 : 0) - b.run) * Math.min(1, dt * (goes ? 2.2 : 1.1));
+        b.wake.visible = b.run > 0.03;
+        b.wake.material.uniforms.uRun!.value = b.run;
       }
       if (b.cone) {
         const on = b.unit.state === "survey" && !!b.unit.swath, h = b.unit.alt * LIFT;
@@ -471,7 +555,7 @@ export class MapScene {
     this.report();
   }
   private go(target: THREE.Vector3, offset: THREE.Vector3, animate = true, fov = this.flat ? FLAT_FOV : FOV) {
-    const ms = animate && this.motion ? 900 : 0;
+    const now = performance.now(), ms = !animate || !this.motion ? 0 : this.arrival ? Math.max(900, ARRIVAL - (this.arrival.t0 ? now - this.arrival.t0 : 0)) : 900;
     this.tween = { t0: performance.now(), ms: Math.max(1, ms), from: [this.controls.target.clone(), this.camera.position.clone().sub(this.controls.target), this.camera.fov], to: [target, offset, fov] };
     if (!ms) this.stepTween(performance.now() + 10);
     this.invalidate();
@@ -562,7 +646,7 @@ export class MapScene {
     const dir = new THREE.Vector3(-Math.sin(b.yaw) * Math.cos(down), -Math.sin(down), -Math.cos(b.yaw) * Math.cos(down));
     cam.position.copy(b.at);
     cam.lookAt(b.at.clone().add(dir));
-    const hide = [b.group, b.cone, this.labels, this.routes, this.survey, this.rings, this.skirt].filter((o): o is THREE.Object3D => !!o && o.visible);
+    const hide = [b.group, b.cone, this.labels, this.routes, this.survey, this.rings, this.beacons.group, this.skirt].filter((o): o is THREE.Object3D => !!o && o.visible);
     const fog = this.shared.uFogRange.value.clone(), grid = this.ground.u.uGridMix!.value, contour = this.ground.u.uContour!.value, photo = this.ground.u.uPhotoTrue!.value, px = this.roads.u.uPx!.value;
     for (const o of hide) o.visible = false;
     this.shared.uFogRange.value.set(500, 3200);
@@ -627,6 +711,7 @@ export class MapScene {
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    delete this.host.dataset.arriving;
     this.resize.disconnect();
     this.controls.dispose();
     this.scene.traverse((o) => {

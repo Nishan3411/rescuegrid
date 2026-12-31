@@ -38,7 +38,7 @@ export function Control() {
 
   return (
     <Page title="Mission control" about={todo.length ? `${plural(todo.length, "thing")} ${todo.length === 1 ? "waits" : "wait"} for a person.` : "Nothing waits for a decision."}>
-      <ol className="chain" aria-label="From candidate to hospital">{chain.map(([l, n, tone]) => <li key={l} className={n ? tone : ""}><b>{n}</b><span>{l}</span></li>)}</ol>
+      <ol className="chain" aria-label="From candidate to hospital">{chain.map(([l, n, tone]) => <li key={l} className={n ? tone : ""}><b key={n}>{n}</b><span>{l}</span></li>)}</ol>
 
       {todo.length > 0 && <Section title="Waits for a decision">
         <ul className="rows todo">{todo.map((t) => <li key={t.id}><button className="row" onClick={t.run}><Icon name={t.icon} /><span className="grow"><strong>{t.title}</strong><small className="clip">{t.text}</small></span><Icon name="chevron" size={16} /></button></li>)}</ul>

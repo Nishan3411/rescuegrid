@@ -11,7 +11,7 @@ const sizes = [[1920, 1080], [1728, 1117], [1512, 982], [1440, 900], [1366, 768]
 const server = createServer((q, r) => handler(q, r, { public: "out", trailingSlash: true }));
 await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 const base = `http://127.0.0.1:${server.address().port}`;
-const browser = await chromium.launch({ args: process.platform === "darwin" ? ["--use-angle=metal"] : [] });
+const browser = await chromium.launch({ args: process.platform === "darwin" ? ["--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"] : [] });
 const problems = [];
 const open = async (path, options) => {
   const page = await (await browser.newContext(options)).newPage();

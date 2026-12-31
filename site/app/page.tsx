@@ -2,8 +2,10 @@ import Link from "next/link";
 import { Find } from "~/components/find";
 import { BASE, REPO } from "~/components/repo";
 import { River } from "~/components/river";
+import { Seen } from "~/components/seen";
 import { Sign } from "~/components/sign";
 import { Story } from "~/components/story";
+import { Table } from "~/components/table";
 
 const DOES: [string, string][] = [
   ["Live twin", "the city in 3D or flat, with layers, a timeline and playback up to 600 times faster"], ["Detection review", "every candidate with its picture, its error circle and the people already counted near it"],
@@ -22,7 +24,7 @@ export default function Home() {
       <Sign />
       <section className="app-site" id="app" aria-labelledby="app-h">
         <header className="head"><h2 id="app-h">The control room.</h2><p className="lede">The map stays in the middle. What you decide next opens beside it.</p></header>
-        <picture><source media="(width < 640px)" srcSet={`${BASE}/app-phone.webp`} width={780} height={1688} /><img src={`${BASE}/app.webp`} width={1600} height={1000} loading="lazy" alt="The mission control page of RescueGrid. In the middle a 3D map of the flooded city with teams, drones and routes, beside it a panel with what needs a decision, and below it a timeline of the river’s height." /></picture>
+        <Table><picture><source media="(width < 640px)" srcSet={`${BASE}/app-phone.webp`} width={780} height={1688} /><img src={`${BASE}/app.webp`} width={1600} height={1000} loading="lazy" alt="The mission control page of RescueGrid. In the middle a 3D map of the flooded city with teams, drones and routes, beside it a panel with what needs a decision, and below it a timeline of the river’s height." /></picture></Table>
         <dl>{DOES.map(([name, what]) => <div key={name}><dt>{name}</dt><dd>{what}</dd></div>)}</dl>
       </section>
       <section className="limits" id="limits" aria-labelledby="limits-h">
@@ -39,6 +41,7 @@ export default function Home() {
             <p>2,462 people in 100 photographs of the VisDrone set, score 0.35 or higher.</p>
           </figure>
         </div>
+        <Seen ranks={SEEN} />
       </section>
       <section className="run-site" id="run" aria-labelledby="run-h">
         <header className="head"><h2 id="run-h">Practise on your own computer.</h2></header>

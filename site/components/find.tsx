@@ -1,6 +1,9 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { spot, useSpace } from "@/components/space";
+import { write } from "@/twin/stage";
+import type { Street } from "~/scene/street";
 import { plural } from "@/lib/format";
 import { useTwin } from "./near";
 import { BASE, data } from "./repo";
@@ -17,6 +20,9 @@ export function Find() {
   const [says, setSays] = useState<Say[]>([]), [shown, setShown] = useState(false);
   const at = says.length, done = shown || at === all.length, now = all[Math.min(at, all.length - 1)]!;
   const houses = useMemo(() => twin?.buildings.filter((b) => b.p.some(([x, y]) => x > X0 - 20 && x < X1 + 20 && y > Y0 - 20 && y < Y1 + 20)).map((b) => "M" + b.p.map(([x, y]) => `${sx(x).toFixed(1)} ${sy(y).toFixed(1)}`).join("L") + "Z").join("") ?? "", [twin]);
+  const names = useRef<HTMLDivElement>(null);
+  const { canvas, space, depth, id } = useSpace<Street>(async (c, o) => { const m = await import("~/scene/street"); return m.street(c, twin!, data, BASE, { ...o, names: (l) => write(names.current?.children, l) }); }, twin ? "street" : "");
+  useEffect(() => { if (depth === "deep") space.current?.set(at, says, done); }, [depth, space, at, says, done]);
   const counted = says.filter((s) => s === "person").length, right = says.filter((s, i) => s === all[i]!.kind).length;
   const say = (s: Say) => setSays((l) => (l.length < all.length ? [...l, s] : l));
   const missed = all.flatMap((f, i) => (says[i] && says[i] !== f.kind ? [f] : []));
@@ -31,8 +37,8 @@ export function Find() {
             <img key={now.n} src={`${BASE}/find/${now.n}.webp`} width={320} height={320} alt={`Picture ${now.n}: what the model marked, cut out of the drone’s view. A photo cut-out on a computer-made street.`} />
           )}
         </div>
-        <div className="find-map">
-          <svg viewBox={`0 0 ${X1 - X0} ${Y1 - Y0}`} role="img" aria-label={done ? "Street plan with the true position of all ten people and the twelve circles of the program." : `Street plan. The circle for picture ${now.n} has a radius of ${now.r} metres. Circles you have already judged are numbered.`}>
+        <div className="find-map" data-depth={depth} data-done={done || undefined} role="img" aria-label={done ? "The street with the true position of all ten people and the twelve circles of the program." : `The street at night. The searchlight of the drone is on picture ${now.n}. Its circle has a radius of ${now.r} metres. Circles you have already judged are numbered.`} onPointerMove={(e) => { const [x, y, w, h] = spot(e); space.current?.pointer((x / w) * 2 - 1, (y / h) * 2 - 1); }} onPointerLeave={() => space.current?.pointer(0, 0)}>
+{depth === "flat" || !twin ? <svg viewBox={`0 0 ${X1 - X0} ${Y1 - Y0}`}>
             <path className="house" d={houses} />
             {all.map((f, i) => {
               if (!done && i > at) return null;
@@ -41,7 +47,7 @@ export function Find() {
             })}
             {done && data.people.map((p, i) => <rect key={i} className="truth" x={sx(p.x) - 0.9} y={sy(p.y) - 0.9} width={1.8} height={1.8} />)}
             <path className="scale" d={`M4 ${Y1 - Y0 - 4}v-1.600M4 ${Y1 - Y0 - 4}h20m0 0v-1.600`} /><text className="scale-t" x={26} y={Y1 - Y0 - 3.2}>20 m</text>
-          </svg>
+          </svg> : <><canvas key={id} ref={canvas} className="deep" /><div className="tags-3d spots-3d" ref={names}>{all.map((f) => <b key={f.n} />)}</div></>}
         </div>
         <div className="find-say">
           {done ? (

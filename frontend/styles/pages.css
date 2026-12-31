@@ -2,13 +2,16 @@
 .boot h1 { font-size: var(--t5); }
 .boot p { color: var(--soft); }
 .login { min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 480px); }
-.login-map { background: #0b151c url("/login.webp") center / cover; }
+.login-map { position: relative; overflow: hidden; background: #0b151c url("/login.webp") center / cover; min-width: 0; min-height: 0; }
+.login-map canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.login-map[data-depth="deep"] canvas { opacity: 1; }
+.login-map .watermark { position: absolute; left: 16px; top: 16px; }
 .login-form { align-self: center; padding: 32px clamp(24px, 4vw, 56px); }
 .login-form .brand { padding: 0; font-size: 1.375rem; height: auto; margin-bottom: 40px; gap: 12px; }
 .login-form h1 { font-size: 1.75rem; }
 .login-form .field input { min-height: 42px; }
 .login-form .btn { min-height: 44px; margin-top: 20px; font-size: var(--t2); }
-@media (max-width: 860px) { .login { grid-template: 30vh auto / 1fr; } .login-form { align-self: start; } .login-form .brand { margin-bottom: 20px; } }
+@media (max-width: 860px) { .login { grid-template: 30vh auto / 1fr; } .login-map .watermark { top: auto; bottom: 12px; } .login-form { align-self: start; } .login-form .brand { margin-bottom: 20px; } }
 .mark { width: 8px; height: 8px; flex: none; background: var(--info); }
 .mark.good { background: var(--safe); } .mark.bad { background: var(--danger-fill); } .mark.warning { background: var(--decide); border-radius: 50%; }
 

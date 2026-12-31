@@ -88,15 +88,16 @@ export function path(shared: Shared, points: THREE.Vector3[], s: PathStyle): THR
   const g = ribbon([{ pts: points, half: s.width ?? 5, k: 0 }], 0);
   const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -8,
-    uniforms: { ...shared, uColor: { value: new THREE.Color(s.color) }, uDash: { value: s.dashed ? 1 : 0 }, uFlow: { value: s.flow ? 1 : 0 }, uDone: { value: s.done ?? 0 }, uEnd: { value: 1e9 }, uOpacity: { value: s.opacity ?? 1 }, uPx: { value: 1 / 320 } },
+    uniforms: { ...shared, uColor: { value: new THREE.Color(s.color) }, uDash: { value: s.dashed ? 1 : 0 }, uFlow: { value: s.flow ? 1 : 0 }, uDone: { value: s.done ?? 0 }, uEnd: { value: 1e9 }, uTip: { value: 0 }, uOpacity: { value: s.opacity ?? 1 }, uPx: { value: 1 / 320 } },
     vertexShader: `attribute vec3 dir; attribute vec4 meta; uniform float uPx; varying float vRun,vS,vDist,vW;
       void main(){ float dist=length((modelViewMatrix*vec4(position,1.)).xyz), w=max(meta.x,dist*uPx); vW=w; vRun=meta.y; vS=meta.w; vec4 m=modelViewMatrix*vec4(position+dir*w,1.); vDist=-m.z; gl_Position=projectionMatrix*m; }`,
-    fragmentShader: `uniform vec3 uColor; uniform float uTime,uDash,uFlow,uDone,uOpacity,uEnd; varying float vRun,vS,vDist,vW; ${HAZE}
+    fragmentShader: `uniform vec3 uColor; uniform float uTime,uDash,uFlow,uDone,uOpacity,uEnd,uTip; varying float vRun,vS,vDist,vW; ${HAZE}
       void main(){ if(vRun>uEnd) discard; float a=1.; float unit=vW*7.;
         if(uDash>.5 && fract(vRun/unit)>.62) discard;
         float s=abs(vS), e=fwidth(vS); vec3 c=mix(uColor,vec3(.02,.05,.07),smoothstep(.62-e,.62+e,s)); a*=1.-smoothstep(1.-e*1.5,1.,s);
         if(uFlow>.5 && s<.62){ float p=fract(vRun/(unit*5.)-uTime*.55); c=mix(c,vec3(1.),smoothstep(.82,.98,p)*step(p,.985)*.75); }
         if(vRun<uDone) { c=mix(c,vec3(.45,.55,.6),.75); a*=.6; }
+        if(uTip>0.) c=mix(c,vec3(1.),uTip*smoothstep(uEnd-unit*3.,uEnd,vRun)); // bright where it is being drawn
         gl_FragColor=vec4(c,a*uOpacity);
         #include <colorspace_fragment>
         gl_FragColor.rgb=haze(gl_FragColor.rgb,vDist*.8); }`,

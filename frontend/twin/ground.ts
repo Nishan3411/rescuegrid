@@ -105,14 +105,14 @@ export class Water {
     const g = field.sheet((i) => grid.riverZ[i]!, { hand: (i) => grid.hand[i]!, fill: (i) => grid.fill[i]! });
     this.u = {
       ...shared, uShallow: v3(p.shallow), uDeep: v3(p.deep), uFoam: v3(p.foam), uGlint: v3(p.glint), uSky: v3(p.sky), uAlpha: { value: p.waterAlpha },
-      uWaves: { value: waveNormals() }, uBands: { value: 0 }, uSwell: { value: 1 },
+      uWaves: { value: waveNormals() }, uBands: { value: 0 }, uSwell: { value: 1 }, uLamp: { value: new THREE.Vector4() }, uLampC: { value: new THREE.Color(0, 0, 0) },
     };
     const m = new THREE.ShaderMaterial({
       transparent: true, polygonOffset: true, polygonOffsetFactor: -1, uniforms: this.u,
       vertexShader: `uniform float uStage,uLift; attribute float hand,fill; varying float vHand,vFill,vDist; varying vec3 vP;
         void main(){ vHand=hand; vFill=fill; vec3 p=position; p.y+=uStage*uLift; vP=p; vec4 m=modelViewMatrix*vec4(p,1.); vDist=-m.z; gl_Position=projectionMatrix*m; }`,
       fragmentShader: `
-        uniform float uStage,uTime,uAlpha,uBands,uRain,uSwell; uniform vec3 uShallow,uDeep,uFoam,uGlint,uSky,uSun; uniform sampler2D uWaves;
+        uniform float uStage,uTime,uAlpha,uBands,uRain,uSwell; uniform vec3 uShallow,uDeep,uFoam,uGlint,uSky,uSun,uLampC; uniform vec4 uLamp; uniform sampler2D uWaves;
         varying float vHand,vFill,vDist; varying vec3 vP; ${HAZE}
         vec2 wave(vec2 p,float s,vec2 v){ return texture2D(uWaves,p/s+v*uTime).xy*2.-1.; }
         float hash(vec2 p){ return fract(sin(dot(p,vec2(41.3,289.1)))*43758.5); }
@@ -140,6 +140,7 @@ export class Water {
           float shore=1.-smoothstep(0.,mix(.16,.32,far),edge+n.x*.05);
           float lace=smoothstep(.1,.75,wave(p,27.,vec2(.018,.013)).x+1.05-edge*3.6)*(1.-far);
           c=mix(c,uFoam,max(shore*.5,lace*.30*step(edge,.55)));
+          if(uLamp.w>0.){ float l=1.-smoothstep(uLamp.w*.72,uLamp.w,distance(p,uLamp.xz)); c+=uLampC*l*(.42+.9*max(0.,N.x*2.4+N.z*1.6)); } // a searchlight on the water
           gl_FragColor=vec4(c,mix(uAlpha*.72,uAlpha,smoothstep(0.,1.6,d)));
           #include <colorspace_fragment>
           gl_FragColor.rgb=haze(gl_FragColor.rgb,vDist);

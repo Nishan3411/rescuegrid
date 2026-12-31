@@ -7,7 +7,7 @@ import { gridRef } from "@/lib/format";
 import type { Detection } from "@/lib/types";
 import { Empty, Note, Page, Section, Status } from "../ui";
 
-function Decide({ d, onDone }: { d: Detection; onDone: () => void }) {
+function Decide({ d, onDone }: { d: Detection; onDone: (decision: "confirm" | "reject") => void }) {
   const { incidents, act, pick, focus, setLayers, world, go } = useApp();
   const [exposure, setExposure] = useState<string>("in_water"), [needs, setNeeds] = useState<string>("none"), [people, setPeople] = useState(1), [note, setNote] = useState("");
   const [place, setPlace] = useState<[number, number] | null>(null), [join, setJoin] = useState("new"), [busy, setBusy] = useState(false);
@@ -21,7 +21,7 @@ function Decide({ d, onDone }: { d: Detection; onDone: () => void }) {
     const [kind, id] = join.split(":");
     const ok = await act(() => send("POST", `/api/detections/${d.id}/review`, { decision, people, exposure, vulnerability: needs, note, ...(place && { x: place[0], y: place[1] }), ...(kind !== "new" && { join: Number(id), same_people: kind === "same" }) }), decision === "confirm" ? `Candidate ${d.id} confirmed` : `Candidate ${d.id} rejected`);
     setBusy(false);
-    if (ok) { setLayers({ points: [] }); onDone(); }
+    if (ok) { setLayers({ points: [] }); onDone(decision); }
   }, [busy, at, people, join, act, d.id, exposure, needs, note, place, setLayers, onDone]);
   const latest = useRef(decide);
   latest.current = decide;
@@ -65,6 +65,8 @@ function Decide({ d, onDone }: { d: Detection; onDone: () => void }) {
 export function Review() {
   const { detections, can, selected, select, go } = useApp();
   const pending = detections.filter((d) => d.status === "pending"), id = pickId(selected, "detection"), current = pending.find((d) => d.id === id) ?? pending[0], done = detections.filter((d) => d.status !== "pending");
+  const [turned, setTurned] = useState<{ id: number; as: string } | null>(null);
+  useEffect(() => { if (!turned) return; const t = setTimeout(() => setTurned(null), 650); return () => clearTimeout(t); }, [turned]);
   const at = current ? pending.indexOf(current) : -1, shown = current?.id;
   useEffect(() => { if (shown && id !== shown) select(`detection-${shown}`); }, [shown, id, select]);
   useEffect(() => {
@@ -78,10 +80,13 @@ export function Review() {
   }, [pending, at, select]);
   return (
     <Page title="Detection review" about={pending.length ? `${pending.length} waiting. Nothing here reaches a plan before you decide.` : "A candidate counts only after a person confirms it."}>
+      {pending.length > 1 && <ul className="film" aria-label="Waiting candidates">{pending.map((d) => <li key={d.id}><button aria-pressed={d.id === current?.id} aria-label={`Candidate ${d.id}, score ${d.score.toFixed(2)}`} onClick={() => select(`detection-${d.id}`)}><img src={`/api/detections/${d.id}/crop.jpg`} width={60} height={60} alt="" /></button></li>)}</ul>}
+      <div className="sheets">
+      {turned && <div key={turned.id} className={`turned ${turned.as}`} aria-hidden="true"><img src={`/api/detections/${turned.id}/crop.jpg`} width={400} height={400} alt="" /><b>{turned.as === "confirm" ? "Confirmed" : "Not a person"}</b></div>}
       {!detections.length && <Empty title="Nobody has been found yet" action={<button className="btn go" onClick={() => go("/feeds/")}>Scan some footage</button>}>Candidates come from drone footage.</Empty>}
       {detections.length > 0 && !pending.length && <Empty title="Everything is reviewed" action={<button className="btn go" onClick={() => go("/priority/")}>See who comes first</button>} />}
-      {pending.length > 1 && <ul className="film" aria-label="Waiting candidates">{pending.map((d) => <li key={d.id}><button aria-pressed={d.id === current?.id} aria-label={`Candidate ${d.id}, score ${d.score.toFixed(2)}`} onClick={() => select(`detection-${d.id}`)}><img src={`/api/detections/${d.id}/crop.jpg`} width={60} height={60} alt="" /></button></li>)}</ul>}
-      {current && (can("verify") ? <Decide key={current.id} d={current} onDone={() => select(null)} /> : <><img className="crop" src={`/api/detections/${current.id}/crop.jpg`} width={400} height={400} alt={`Candidate ${current.id}`} /><Note>Your role can look at candidates but not decide on them.</Note></>)}
+      {current && (can("verify") ? <Decide key={current.id} d={current} onDone={(as) => { setTurned({ id: current.id, as }); select(null); }} /> : <><img className="crop" src={`/api/detections/${current.id}/crop.jpg`} width={400} height={400} alt={`Candidate ${current.id}`} /><Note>Your role can look at candidates but not decide on them.</Note></>)}
+      </div>
       {done.length > 0 && <Section title={`Decided (${done.length})`}>
         <ul className="rows">{done.map((d) => <li key={d.id} className="row"><img src={`/api/detections/${d.id}/crop.jpg`} width={40} height={40} alt="" loading="lazy" /><span className="grow"><strong>Candidate {d.id}</strong><small>by {d.reviewed_by}{d.incident_id ? <>, <button className="link" onClick={() => go("/registry/", `incident-${d.incident_id}`)}>incident {d.incident_id}</button></> : ""}{d.note ? `. ${d.note}` : ""}</small></span><Status value={d.status} /></li>)}</ul>
       </Section>}
