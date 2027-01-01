@@ -69,7 +69,7 @@ Defined in `frontend/styles/tokens.css`. The site imports that file.
 
 Boat, barrier and people are drawn larger than life so that they can be seen. The page says so beside the barrier.
 
-The scenes are drawn by code with the modules in `frontend/twin/`; there are no model files. Each loads when it comes near the window, pauses when hidden, and lowers its resolution if frames take too long. Without WebGL the flight is a still image, the exercises use flat maps, and the crowd is left out because the bars beside it say the same. With reduced motion every scene stands still and shows its end state.
+The scenes are drawn by code with the modules in `frontend/twin/`; there are no model files. Each loads when it comes near the window, pauses when hidden, and lowers its resolution if frames take too long. Without WebGL or without a graphics card the flight is a still image, the exercises use flat maps, and the crowd is left out because the bars beside it say the same. With reduced motion every scene stands still and shows its end state.
 
 ## Application
 

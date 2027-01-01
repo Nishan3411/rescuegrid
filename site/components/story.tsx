@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { clock, gridRef } from "@/lib/format";
 import type { Label, Readout, Scene } from "~/scene/scene";
 import { BASE, data } from "./repo";
+import { webgl } from "@/twin/able";
 
 const LAST = 7, LABELS = 16, first = data.found[0]!;
 const STAGES: { title: string; text: ReactNode; more?: ReactNode }[] = [
@@ -55,7 +56,7 @@ export function Story() {
     };
     const start = async () => {
       try {
-        if (!document.createElement("canvas").getContext("webgl2")) throw new Error("no WebGL");
+        if (!webgl()) throw new Error("no graphics card");
         const { createScene } = await import("~/scene/scene");
         if (gone) return;
         const made = await createScene(cv, data, { still: calm, small: innerWidth < 760, base: BASE, onReady: () => setMode("live"), onFrame: write });
