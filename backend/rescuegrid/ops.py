@@ -6,8 +6,11 @@ import json
 import logging
 import shutil
 import threading
+from collections.abc import Iterable
 from dataclasses import asdict
 from pathlib import Path
+
+import numpy as np
 
 from . import drones, priority
 from .config import Settings
@@ -44,6 +47,12 @@ DEMO_TEAMS = [
 ]
 
 
+CHANNELS = {"text": 320, "voice": 600, "radio": 600}
+AUDIENCES = ("residents", "teams", "hospitals")
+START = {"hour": 62.0, "peak_stage": 6.0, "speed": 60.0, "running": False}
+TRACK_S = 20.0  # scenario seconds between two samples of a mission's progress
+
+
 def _n(count: int, one: str, many: str) -> str:
     return f"{count} {one if count == 1 else many}"
 
@@ -67,24 +76,79 @@ class Operations:
         self.stopping = threading.Event()
         self._seed()
         self.hydro = Hydrograph(self._rain, self.store.get("peak_stage"))
+        self._series: tuple[float, dict] | None = None
+        self._tracked: dict[int, float] = {}
+        centres = np.array([np.mean(b["p"], axis=0) for b in self.world.buildings])
+        self._building_xy = centres
+        cells = [self.world.cell(x, y) for x, y in centres]
+        self._building_cells = tuple(np.array(cells).T)
+
+    def log(self, actor: str, action: str, subject: str, **detail) -> None:
+        """Audit entry that also says when it happened in scenario time."""
+        self.store.audit(actor, action, subject, **detail, at_hour=round(self.hour, 3))
 
     # -- scenario -------------------------------------------------------
     def _seed(self) -> None:
         s = self.store
         with s.tx():
-            for k, v in {"weights": priority.DEFAULT_WEIGHTS, "peak_stage": 6.0, "hour": 62.0, "running": False,
-                         "speed": 60.0}.items():
+            for k, v in {"weights": priority.DEFAULT_WEIGHTS, "exercise": {"n": 1, "after": 0}, **START}.items():
                 if s.get(k) is None:
                     s.put(k, v)
             if not s.one("SELECT 1 FROM teams LIMIT 1"):
-                bases = {p["name"]: p for p in self.world.pois if p["kind"] == "fire_station"}
                 for tid, name, mode, seats, kits, base in DEMO_TEAMS:
-                    b = bases[base]
+                    b = self._bases()[base]
                     s.run("INSERT INTO teams VALUES(?,?,?,?,?,?,?,?)", (tid, name, mode, seats, kits, base, b["x"], b["y"]))
             # A crash during processing leaves the clip retryable, not stuck.
             s.run("UPDATE clips SET status='failed', error='interrupted by a restart' WHERE status='processing'")
             if not s.one("SELECT 1 FROM clips LIMIT 1"):
                 self._seed_clips()
+
+    def _bases(self) -> dict[str, dict]:
+        return {p["name"]: p for p in self.world.pois if p["kind"] == "fire_station"}
+
+    def new_exercise(self, actor: str) -> int:
+        """Back to the first hour with nothing found and every team at its station.
+
+        Accounts, uploaded clips and the audit log stay. Record numbers start at 1
+        again, so the log entry of the reset marks where the new exercise begins.
+        """
+        if not self._job.acquire(blocking=False):
+            raise Conflict("wait until the clip that is being processed has finished")
+        try:
+            with self.store.tx() as s:
+                n = s.get("exercise")["n"] + 1
+                for table in ("track", "messages", "detections", "missions", "incidents"):
+                    s.run(f"DELETE FROM {table}")
+                s.run("UPDATE clips SET status='ready', stats=NULL, error=NULL")
+                for name, b in self._bases().items():
+                    s.run("UPDATE teams SET x=?, y=? WHERE base_name=?", (b["x"], b["y"], name))
+                for k, v in {**START, "weights": priority.DEFAULT_WEIGHTS}.items():
+                    s.put(k, v)
+                self.log(actor, "exercise.new", "scenario", exercise=n)
+                s.put("exercise", {"n": n, "after": s.one("SELECT max(seq) AS seq FROM audit")["seq"]})
+            self._tracked.clear()
+            self.hydro = Hydrograph(self._rain, START["peak_stage"])
+        finally:
+            self._job.release()
+        return n
+
+    def flood_series(self) -> dict:
+        """What the flood does in every hour of the scenario, for the charts."""
+        peak = self.store.get("peak_stage")
+        if not self._series or self._series[0] != peak:
+            stages = self.hydro.stages
+            rows = [self.flood.summary(float(s)) for s in stages]
+            fill = self.flood.fill_stage[self._building_cells]
+            hospitals = [p for p in self.world.pois if p["kind"] in ("hospital", "clinic")]
+            wet_h = np.array([self.flood.fill_stage[self.world.cell(p["x"], p["y"])] for p in hospitals])
+            self._series = (peak, {
+                "stage_m": [r["stage_m"] for r in rows], "flooded_km2": [r["flooded_km2"] for r in rows],
+                "mean_depth_m": [r["mean_depth_m"] for r in rows],
+                "roads_impassable_km": [r["roads_impassable_km"] for r in rows], "roads_total_km": rows[0]["roads_total_km"],
+                "buildings": [int((fill < s).sum()) for s in stages], "buildings_total": len(fill),
+                "health": [int((wet_h < s).sum()) for s in stages], "health_total": len(wet_h),
+            })
+        return self._series[1]
 
     def _seed_clips(self) -> None:
         d = self.cfg.samples_dir
@@ -123,22 +187,81 @@ class Operations:
                 self.store.put("running", running)
             if speed is not None:
                 self.store.put("speed", max(1.0, min(600.0, speed)))
-            self.store.audit(actor, "clock.set", "scenario", hour=hour, running=running, speed=speed)
+            self.log(actor, "clock.set", "scenario", hour=hour, running=running, speed=speed)
 
     def set_peak(self, actor: str, peak: float) -> None:
         if not 2.0 <= peak <= 9.0:
             raise ValueError("peak stage must be between 2 and 9 m")
         with self.store.tx():
             self.store.put("peak_stage", peak)
-            self.store.audit(actor, "scenario.peak", "flood", peak_stage=peak)
+            self.log(actor, "scenario.peak", "flood", peak_stage=peak)
         self.hydro = Hydrograph(self._rain, peak)
+
+    # -- messages (drafts only) -----------------------------------------
+    def draft_message(self, actor: str, audience: str, channel: str, body: str, area: tuple[float, float, float] | None) -> int:
+        """Nothing is sent: there is no connection to a phone network, a siren or a radio."""
+        body = body.strip()
+        if audience not in AUDIENCES or channel not in CHANNELS:
+            raise ValueError("unknown audience or channel")
+        if not 10 <= len(body) <= CHANNELS[channel]:
+            raise ValueError(f"write between 10 and {CHANNELS[channel]} characters for this channel")
+        if area and (not self.world.frame.contains(*area[:2]) or not 100 <= area[2] <= 3000):
+            raise ValueError("the area must lie on the map, with a radius between 100 m and 3 km")
+        x, y, r = area or (None, None, None)
+        with self.store.tx():
+            mid = self.store.run(
+                "INSERT INTO messages(audience,channel,body,x,y,radius,hour,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                (audience, channel, body, x, y, r, self.hour, actor, now_iso()))
+            self.log(actor, "message.draft", f"message {mid}", audience=audience, channel=channel)
+        return mid
+
+    def decide_message(self, actor: str, mid: int, approve: bool) -> None:
+        with self.store.tx():
+            m = self.store.one("SELECT * FROM messages WHERE id=?", (mid,))
+            if not m:
+                raise NotFound("no such message")
+            if m["status"] == "withdrawn" or (approve and m["status"] != "draft"):
+                raise Conflict(f"message is already {m['status']}")
+            if approve and m["created_by"] == actor:
+                raise Conflict("a message must be approved by someone other than its author")
+            self.store.run("UPDATE messages SET status=?, decided_by=?, decided_at=? WHERE id=?",
+                           ("approved" if approve else "withdrawn", actor, now_iso(), mid))
+            self.log(actor, "message.approve" if approve else "message.withdraw", f"message {mid}", sent=False)
+
+    def messages(self) -> list[dict]:
+        rows = self.store.all("SELECT * FROM messages ORDER BY id DESC")
+        wet = self.flood.fill_stage[self._building_cells] < self.planning_stage()
+        for m in rows:
+            if m["radius"] is not None:
+                inside = np.hypot(*(self._building_xy - (m["x"], m["y"])).T) <= m["radius"]
+                m["buildings"], m["buildings_wet"] = int(inside.sum()), int((inside & wet).sum())
+        return rows
+
+    def history(self) -> dict:
+        """The current exercise as it happened: log entries with a scenario time, and mission progress."""
+        after = self.store.get("exercise")["after"]
+        entries = self.store.all("SELECT seq,at,actor,action,subject,detail FROM audit WHERE seq > ? ORDER BY seq", (after,))
+        tracks: dict[int, dict] = {}
+        for r in self.store.all("SELECT mission_id,hour,elapsed,held FROM track ORDER BY mission_id, rowid"):
+            t = tracks.setdefault(r["mission_id"], {"mission": r["mission_id"], "hour": [], "elapsed": [], "held": []})
+            t["hour"].append(round(r["hour"], 4))
+            t["elapsed"].append(round(r["elapsed"], 1))
+            t["held"].append(bool(r["held"]))
+        return {"exercise": self.store.get("exercise")["n"], "hour": self.hour, "entries": entries, "tracks": list(tracks.values())}
+
+    def _track(self, mid: int, elapsed: float, held: bool, force: bool = False) -> None:
+        hour = self.hour
+        last = self._tracked.get(mid)
+        if force or last is None or (hour - last) * 3600 >= TRACK_S:
+            self._tracked[mid] = hour
+            self.store.run("INSERT INTO track VALUES(?,?,?,?)", (mid, hour, elapsed, held))
 
     def set_weights(self, actor: str, weights: dict) -> dict:
         clean = priority.validate_weights(weights)
         with self.store.tx():
             old = self.store.get("weights")
             self.store.put("weights", clean)
-            self.store.audit(actor, "priority.weights", "policy", old=old, new=clean)
+            self.log(actor, "priority.weights", "policy", old=old, new=clean)
         return clean
 
     # -- footage --------------------------------------------------------
@@ -152,7 +275,7 @@ class Operations:
                 "INSERT INTO clips(title,kind,video,telemetry,credit,hour,stage) VALUES(?,?,?,?,?,?,?)",
                 (title, "upload", f"uploads/{video.name}", f"uploads/{telemetry.name}" if telemetry else None,
                  f"Uploaded by {actor}", self.hour, stage))
-            self.store.audit(actor, "clip.upload", f"clip {cid}", title=title, telemetry=bool(telemetry))
+            self.log(actor, "clip.upload", f"clip {cid}", title=title, telemetry=bool(telemetry))
         return cid
 
     def media(self, ref: str) -> Path:
@@ -177,7 +300,7 @@ class Operations:
         try:
             with self.store.tx():
                 self.store.run("UPDATE clips SET status='processing', error=NULL WHERE id=?", (clip_id,))
-                self.store.audit(actor, "clip.process", f"clip {clip_id}", model=detector.name)
+                self.log(actor, "clip.process", f"clip {clip_id}", model=detector.name)
             th = threading.Thread(target=self._process, args=(clip, detector), name=f"clip-{clip_id}", daemon=True)
             th.start()
         except BaseException:
@@ -210,7 +333,7 @@ class Operations:
                          json.dumps(c.box), json.dumps(c.trail), c.x, c.y, c.radius95,
                          "projected" if c.x is not None else "none", c.water_depth, c.crop))
                 self.store.run("UPDATE clips SET status='done', stats=? WHERE id=?", (json.dumps(stats), cid))
-                self.store.audit("system", "clip.done", f"clip {cid}", **stats)
+                self.log("system", "clip.done", f"clip {cid}", **stats)
         except Exception as e:  # noqa: BLE001 - a worker thread must record every failure
             if not self.stopping.is_set():
                 log.exception("clip %s failed", cid)
@@ -238,7 +361,7 @@ class Operations:
             if decision == "reject":
                 self.store.run("UPDATE detections SET status='rejected', reviewed_by=?, reviewed_at=?, note=? WHERE id=?",
                                (actor, now_iso(), note, det_id))
-                self.store.audit(actor, "detection.reject", f"detection {det_id}", note=note)
+                self.log(actor, "detection.reject", f"detection {det_id}", note=note)
                 return {"incident": None}
             x, y, r, src = d["x"], d["y"], d["radius95"], d["location_source"]
             if location:
@@ -266,7 +389,7 @@ class Operations:
             self.store.run(
                 "UPDATE detections SET status='confirmed', reviewed_by=?, reviewed_at=?, note=?, incident_id=?, x=?, y=?, "
                 "radius95=?, location_source=? WHERE id=?", (actor, now_iso(), note, iid, x, y, r, src, det_id))
-            self.store.audit(actor, "detection.confirm", f"detection {det_id}", incident=iid, people=people,
+            self.log(actor, "detection.confirm", f"detection {det_id}", incident=iid, people=people,
                              exposure=exposure, vulnerability=vulnerability, joined=join is not None, same_people=same_people)
         return {"incident": iid}
 
@@ -276,7 +399,7 @@ class Operations:
             raise ValueError("the position is outside the mapped area")
         with self.store.tx():
             iid = self._new_incident(actor, x, y, None, people, exposure, vulnerability, self.hour, "operator report", note)
-            self.store.audit(actor, "incident.report", f"incident {iid}", people=people)
+            self.log(actor, "incident.report", f"incident {iid}", people=people)
         return iid
 
     def _new_incident(self, actor, x, y, r, people, exposure, vulnerability, hour, source, note) -> int:
@@ -296,7 +419,7 @@ class Operations:
             if inc["status"] != "open":
                 raise Conflict(f"incident is {inc['status']}")
             self.store.run("UPDATE incidents SET status='closed', note=? WHERE id=?", (note, iid))
-            self.store.audit(actor, "incident.close", f"incident {iid}", note=note)
+            self.log(actor, "incident.close", f"incident {iid}", note=note)
 
     def incidents(self) -> list[dict]:
         hour, weights = self.hour, self.store.get("weights")
@@ -327,23 +450,26 @@ class Operations:
             t["mission_id"], t["state"] = (m["id"], m["status"]) if m else (None, "available")
         return out
 
-    def _round(self) -> tuple[list[dict], list[dict], float]:
-        teams = [t for t in self.teams() if t["state"] == "available"]
+    def _round(self, reserve: Iterable[str] = ()) -> tuple[list[dict], list[dict], float]:
+        kept = set(reserve)
+        if unknown := kept - {t["id"] for t in self.teams()}:
+            raise ValueError(f"unknown team: {', '.join(sorted(unknown))}")
+        teams = [t for t in self.teams() if t["state"] == "available" and t["id"] not in kept]
         incidents = [i for i in self.incidents() if i["status"] == "open"]
         return teams, incidents, self.planning_stage()
 
-    def preview(self) -> dict:
-        teams, incidents, stage = self._round()
+    def preview(self, reserve: Iterable[str] = ()) -> dict:
+        teams, incidents, stage = self._round(reserve)
         if not incidents:
             raise Conflict("there is no open, verified incident to plan for")
         if not teams:
             raise Conflict("no team is available")
         return self.planner.assign(teams, incidents, stage)
 
-    def submit_plans(self, actor: str) -> list[int]:
+    def submit_plans(self, actor: str, reserve: Iterable[str] = ()) -> list[int]:
         """Turn the optimised assignment into missions that wait for approval."""
         with self.store.tx():
-            teams, incidents, stage = self._round()
+            teams, incidents, stage = self._round(reserve)
             if not incidents or not teams:
                 raise Conflict("nothing to plan: need an open incident and an available team")
             result = self.planner.assign(teams, incidents, stage)
@@ -377,7 +503,7 @@ class Operations:
         mid = self.store.run(
             "INSERT INTO missions(kind,team_id,title,status,plan,plan_hash,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)",
             (kind, team, title, "pending", raw, plan_digest(raw), actor, now_iso()))
-        self.store.audit(actor, "mission.submit", f"mission {mid}", kind=kind, plan_hash=plan_digest(raw)[:16])
+        self.log(actor, "mission.submit", f"mission {mid}", kind=kind, plan_hash=plan_digest(raw)[:16])
         return mid
 
     def mission(self, mid: int) -> dict:
@@ -401,7 +527,7 @@ class Operations:
             else:
                 self.store.run("UPDATE missions SET status='rejected', decision_note=?, finished_at=? WHERE id=?", (note, now_iso(), mid))
                 self._release(m)
-            self.store.audit(actor, "mission.approve" if approve else "mission.reject", f"mission {mid}",
+            self.log(actor, "mission.approve" if approve else "mission.reject", f"mission {mid}",
                              note=note, plan_hash=m["plan_hash"][:16])
 
     def start(self, actor: str, mid: int) -> None:
@@ -415,7 +541,8 @@ class Operations:
                     raise Conflict(f"the approved route is no longer usable: {blocked}. Cancel it and plan again")
             self.store.run("UPDATE missions SET status='active', started_by=?, started_at=? WHERE id=?", (actor, now_iso(), mid))
             self.store.put("running", True)
-            self.store.audit(actor, "mission.start", f"mission {mid}", hour=round(self.hour, 2))
+            self._track(mid, 0.0, False, force=True)
+            self.log(actor, "mission.start", f"mission {mid}", hour=round(self.hour, 2))
 
     def stop(self, actor: str, mid: int, note: str) -> None:
         """Cancel before the start, or abort under way."""
@@ -429,8 +556,10 @@ class Operations:
             if m["kind"] == "rescue" and status == "aborted":
                 x, y = position_at(m["plan"], m["elapsed"])
                 self.store.run("UPDATE teams SET x=?, y=? WHERE id=?", (x, y, m["team_id"]))
+            if status == "aborted":
+                self._track(mid, m["elapsed"], False, force=True)
             self._release(m)
-            self.store.audit(actor, f"mission.{status}", f"mission {mid}", note=note)
+            self.log(actor, f"mission.{status}", f"mission {mid}", note=note)
 
     def _release(self, m: dict) -> None:
         """Give incidents that were not picked up back to the queue."""
@@ -451,17 +580,19 @@ class Operations:
                     held = self.planner.blocked_ahead(plan, m["elapsed"], stage)
                 if held != m["held"]:
                     self.store.run("UPDATE missions SET held=? WHERE id=?", (held, m["id"]))
-                    self.store.audit("system", "mission.hold" if held else "mission.resume", f"mission {m['id']}", reason=held)
+                    self.log("system", "mission.hold" if held else "mission.resume", f"mission {m['id']}", reason=held)
                     events.append({"type": "alert", "level": "warning" if held else "info",
                                    "text": f"Mission {m['id']} holding: {held}" if held else f"Mission {m['id']} moving again"})
                 if held:
+                    self._track(m["id"], m["elapsed"], True, force=held != m["held"])
                     continue
                 before, now = m["elapsed"], min(plan["total_s"], m["elapsed"] + seconds)
                 self.store.run("UPDATE missions SET elapsed=? WHERE id=?", (now, m["id"]))
+                self._track(m["id"], now, False, force=now >= plan["total_s"] or bool(m["held"]))
                 for s in plan.get("stops", []):
                     if before < s["depart"] <= now:
                         self.store.run("UPDATE incidents SET status='on_board' WHERE id=?", (s["incident"],))
-                        self.store.audit("system", "incident.on_board", f"incident {s['incident']}", mission=m["id"])
+                        self.log("system", "incident.on_board", f"incident {s['incident']}", mission=m["id"])
                         events.append({"type": "alert", "level": "info", "text": f"Incident {s['incident']}: {s['people']} on board"})
                 if now >= plan["total_s"]:
                     self._complete(m)
@@ -475,7 +606,7 @@ class Operations:
                 self.store.run("UPDATE incidents SET status='delivered' WHERE id=?", (s["incident"],))
             d = m["plan"]["dropoff"]
             self.store.run("UPDATE teams SET x=?, y=? WHERE id=?", (d["x"], d["y"], m["team_id"]))
-        self.store.audit("system", "mission.complete", f"mission {m['id']}", hour=round(self.hour, 2))
+        self.log("system", "mission.complete", f"mission {m['id']}", hour=round(self.hour, 2))
 
     # -- misc -----------------------------------------------------------
     def forecast(self) -> dict:

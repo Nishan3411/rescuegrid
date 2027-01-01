@@ -111,6 +111,25 @@ class Survey(BaseModel):
                              self.altitude, 0.2, self.seed, self.wind)
 
 
+class Reserve(BaseModel):
+    """Teams the operator keeps back in this round."""
+
+    reserve: list[str] = Field(default_factory=list, max_length=20)
+
+
+class Message(BaseModel):
+    audience: str = Field(max_length=20)
+    channel: str = Field(max_length=20)
+    body: str = Field(max_length=600)
+    x: float | None = None
+    y: float | None = None
+    radius: float | None = None
+
+
+class MessageDecision(BaseModel):
+    approve: bool
+
+
 class NewUser(BaseModel):
     username: str = Field(min_length=3, max_length=40)
     password: str = Field(min_length=10, max_length=200)
@@ -125,6 +144,17 @@ def inline_script_hashes(index: Path) -> str:
     for body in re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", index.read_text(), re.S):
         out.append(f"'sha256-{base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()}'")
     return " ".join(sorted(set(out)))
+
+
+def page_policies(folder: Path) -> dict[str, str]:
+    """Script hashes for every exported page, by the path it is served at."""
+    out = {}
+    for page in sorted(folder.rglob("*.html")) if folder.exists() else []:
+        path = "/" + page.relative_to(folder).as_posix()
+        out[path] = inline_script_hashes(page)
+        if page.name == "index.html":
+            out[path.removesuffix("index.html")] = out[path]
+    return out
 
 
 def create_app(cfg: Settings | None = None) -> FastAPI:
@@ -179,7 +209,8 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=cfg.allowed_hosts)
     csp = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; "
            "media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
-           f"form-action 'self'; script-src 'self' {inline_script_hashes(cfg.static_dir / 'index.html')}")
+           "form-action 'self'; script-src 'self' ")
+    pages = page_policies(cfg.static_dir)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -196,7 +227,8 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
             # The framework reads a form before it runs the route's own check.
             return JSONResponse({"detail": "sign in first"}, 401)
         r = await call_next(request)
-        r.headers.setdefault("Content-Security-Policy", csp)
+        hashes = pages.get(request.url.path) or (pages.get("/404.html", "") if r.status_code == 404 else "")
+        r.headers.setdefault("Content-Security-Policy", csp + hashes)
         r.headers["X-Content-Type-Options"] = "nosniff"
         r.headers["Referrer-Policy"] = "same-origin"
         if request.url.path.startswith("/api/"):
@@ -319,7 +351,7 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
             "peak_stage": ops.store.get("peak_stage"), "stages": ops.hydro.stages.round(3).tolist(),
             "rain": list(ops.hydro.rain), "flood": ops.flood.summary(ops.stage()),
             "planning_stage": round(ops.planning_stage(), 2), "weights": ops.store.get("weights"),
-            "weight_help": priority.DESCRIPTIONS,
+            "weight_help": priority.DESCRIPTIONS, "exercise": ops.store.get("exercise")["n"],
             "mqtt": {"connected": ing.connected, "accepted": ing.accepted, "rejected": ing.rejected} if ing else None,
         }
         return s
@@ -335,6 +367,16 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         ops.set_peak(user["username"], body.peak_stage)
         changed(request, "all")
         return {"ok": True}
+
+    @app.get("/api/flood/series")
+    def flood_series(ops: Ops, _: Viewer):
+        return ops.flood_series()
+
+    @app.post("/api/exercise", status_code=201)
+    def new_exercise(request: Request, ops: Ops, user: Configurer):
+        n = ops.new_exercise(user["username"])
+        changed(request, "all")
+        return {"exercise": n}
 
     @app.put("/api/weights")
     def weights(body: dict[str, float], request: Request, ops: Ops, user: Configurer):
@@ -446,12 +488,12 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         return r | {"stage": round(stage, 2), "dijkstra": {"seconds": d["seconds"], "expanded": d["expanded"]}}
 
     @app.post("/api/plans/preview")
-    def preview(ops: Ops, _: PlannerUser):
-        return ops.preview()
+    def preview(ops: Ops, _: PlannerUser, body: Reserve | None = None):
+        return ops.preview(body.reserve if body else ())
 
     @app.post("/api/plans/submit", status_code=201)
-    def submit(request: Request, ops: Ops, user: PlannerUser):
-        ids = ops.submit_plans(user["username"])
+    def submit(request: Request, ops: Ops, user: PlannerUser, body: Reserve | None = None):
+        ids = ops.submit_plans(user["username"], body.reserve if body else ())
         changed(request, "missions")
         return {"missions": ids}
 
@@ -495,7 +537,31 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         changed(request, "missions")
         return {"ok": True}
 
+    # -- messages: drafted and approved here, never sent ----------------------
+    @app.get("/api/messages")
+    def messages(ops: Ops, _: Viewer):
+        return ops.messages()
+
+    @app.post("/api/messages", status_code=201)
+    def draft_message(body: Message, request: Request, ops: Ops, user: PlannerUser):
+        area = (body.x, body.y, body.radius) if None not in (body.x, body.y, body.radius) else None
+        mid = ops.draft_message(user["username"], body.audience, body.channel, body.body, area)
+        changed(request, "messages")
+        return {"id": mid}
+
+    @app.post("/api/messages/{mid}/decision")
+    def decide_message(mid: int, body: MessageDecision, request: Request, ops: Ops, user: PlannerUser):
+        if body.approve and not can(user["role"], "approve"):
+            raise HTTPException(403, f"the {user['role']} role may not do this")
+        ops.decide_message(user["username"], mid, body.approve)
+        changed(request, "messages")
+        return {"ok": True, "sent": False}
+
     # -- records -------------------------------------------------------------
+    @app.get("/api/history")
+    def history(ops: Ops, _: Viewer):
+        return ops.history()
+
     @app.get("/api/audit")
     def audit(ops: Ops, _: Viewer, limit: int = 100):
         rows = ops.store.all("SELECT seq,at,actor,action,subject,detail FROM audit ORDER BY seq DESC LIMIT ?", (max(1, min(limit, 500)),))

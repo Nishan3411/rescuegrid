@@ -183,8 +183,22 @@ delays others.
 ## Dashboard
 
 Next.js is exported as static files, so no Node process runs in production. The map is plain Three.js (`frontend/lib/scene.ts`) and
-renders only when something changes. Terrain, buildings and roads come from the API as arrays; no
+renders only when something changes. Its layers (ground, water, buildings, roads, models, weather) are in `frontend/twin/`. One
+scene serves all pages. Terrain, buildings and roads come from the API as arrays; no
 tile server or access token is involved. Heights are drawn at 2.5 times scale, as the map states.
+
+Each page has its own address, and so has what is selected on it. The policy hashes for inline scripts are computed per page when the
+server starts, so restart it after a new build of the interface.
+
+Messages follow the rule of the missions: they are written by one person and approved by another, in the server and in a trigger. There is no code that sends them.
+
+Playback repeats the audit log. Positions follow from the approved plans and from mission progress, which the server records about every 20 scenario seconds.
+
+## Site
+
+`site/` is a separate static site. It imports the 3D layers, the tokens and the mark from `frontend/` through an alias, and one copy of
+React and Three.js from its own packages. `site/scripts/record.py` writes what it shows: `public/twin.bin` (the city and its flood grid,
+packed to 0.4 MB) and `data/recorded.json` (floods by river height, candidates against the truth, a simulated search, a plan, and refusals).
 
 ## Known weak points
 

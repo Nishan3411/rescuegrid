@@ -23,8 +23,9 @@ Changes: resampled to a 30 m UTM grid; a second layer estimates the ground under
 `data/vadodara/satellite.npz` contains modified Copernicus Sentinel data 2024: two Sentinel-1
 radar scenes (16 and 28 August 2024, radiometrically terrain corrected by Catalyst and distributed by
 Microsoft Planetary Computer) and one Sentinel-2 L2A scene (8 October 2024, from Earth Search on AWS). Changes: clipped,
-resampled to 10 m and quantised. `frontend/public/login-map.jpg` is drawn from the map and terrain
-data above.
+resampled to 10 m and quantised. `site/public/satellite.webp` is
+the Sentinel-2 picture again, compressed. `site/public/twin.bin` holds the terrain grids and the OpenStreetMap
+buildings and roads named above, packed; `frontend/public/login.webp` is a picture of them.
 
 ## Weather and river discharge
 
